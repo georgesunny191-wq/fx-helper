@@ -1,1 +1,874 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>FX Decision Helper</title>
+<style>
+:root{
+  --bg:#f2f5f7;--card:#fff;--text:#17202a;--muted:#5d6d7e;
+  --accent:#1565c0;--accent-t:#fff;
+  --good:#1e8449;--bad:#c0392b;--warn:#9c6d0a;--pause:#6c3483;--na:#5d6d7e;
+  --border:#d5dbdb;--chip:#e8eef3;--input:#fff;--fs:16px;
+}
+[data-theme="dark"]{
+  --bg:#0f1419;--card:#1a232d;--text:#e8edf2;--muted:#8fa0b3;
+  --accent:#4da3ff;--accent-t:#0f1419;
+  --good:#4ade80;--bad:#ff7b6e;--warn:#f5b041;--pause:#bb8fce;--na:#8fa0b3;
+  --border:#2c3947;--chip:#233040;--input:#101821;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;
+  background:var(--bg);color:var(--text);font-size:var(--fs);line-height:1.45;padding-bottom:84px}
+header{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:1px solid var(--border);
+  padding:10px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+header h1{font-size:16px;flex:1;min-width:100px}
+.badge{font-size:11px;font-weight:700;padding:3px 8px;border-radius:20px;border:1px solid var(--border);white-space:nowrap}
+.badge.demo{background:#fdf2d0;color:#7d5a00;border-color:#e5c96a}
+[data-theme="dark"] .badge.demo{background:#3a2f10;color:#f5d76e;border-color:#6b5716}
+.badge.live{background:#e6f6ec;color:var(--good);border-color:var(--good)}
+[data-theme="dark"] .badge.live{background:#10301c}
+.icon-btn{font-size:16px;background:var(--chip);border:1px solid var(--border);border-radius:10px;
+  padding:6px 8px;color:var(--text);cursor:pointer}
+main{max-width:760px;margin:0 auto;padding:12px}
+section.screen{display:none}
+section.screen.active{display:block}
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:12px}
+.card h2{font-size:15px;margin-bottom:8px}
+.card h3{font-size:13px;margin:10px 0 4px;color:var(--muted)}
+.muted{color:var(--muted);font-size:13px}
+.big-signal{font-size:32px;font-weight:800;text-align:center;padding:12px 6px 4px;letter-spacing:1px}
+.sig-BUY{color:var(--good)}.sig-SELL{color:var(--bad)}.sig-WAIT{color:var(--warn)}
+.sig-NO_TRADE{color:var(--na)}.sig-FORECAST_PAUSED{color:var(--pause)}.sig-DATA_UNAVAILABLE{color:var(--na)}
+.score-ring{text-align:center;font-size:14px;margin-bottom:6px}
+.btn{display:block;width:100%;padding:14px;border-radius:12px;border:1px solid var(--border);
+  background:var(--accent);color:var(--accent-t);font-size:15px;font-weight:700;cursor:pointer;margin:8px 0}
+.btn.secondary{background:var(--chip);color:var(--text)}
+.btn.danger{background:var(--bad);color:#fff}
+.btn:active{opacity:.85}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row .btn{flex:1;width:auto}
+label{font-size:12px;color:var(--muted);display:block;margin:8px 0 3px}
+select,input,textarea{width:100%;padding:12px;border-radius:10px;border:1px solid var(--border);
+  background:var(--input);color:var(--text);font-size:15px}
+textarea{min-height:60px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.chip{padding:7px 12px;border-radius:20px;background:var(--chip);border:1px solid var(--border);
+  font-size:12px;cursor:pointer;color:var(--text)}
+.chip.on{background:var(--accent);color:var(--accent-t);border-color:var(--accent)}
+.list-item{background:var(--card);border:1px solid var(--border);border-radius:12px;
+  padding:12px;margin-bottom:8px;display:flex;align-items:center;gap:8px;cursor:pointer}
+.list-item .sym{font-weight:700;min-width:80px;font-size:14px}
+.pill{font-size:10px;font-weight:700;padding:3px 8px;border-radius:12px;white-space:nowrap}
+.pill.up{background:rgba(30,132,73,.15);color:var(--good)}
+.pill.dn{background:rgba(192,57,43,.15);color:var(--bad)}
+.pill.flat{background:var(--chip);color:var(--muted)}
+.pill.warn{background:rgba(185,119,14,.15);color:var(--warn)}
+.pill.legal{background:rgba(30,132,73,.15);color:var(--good)}
+.pill.study{background:rgba(185,119,14,.15);color:var(--warn)}
+.warnbox{border:1px solid var(--warn);background:rgba(245,176,65,.12);border-radius:12px;
+  padding:10px;margin-bottom:10px;font-size:13px}
+.warnbox.red{border-color:var(--bad);background:rgba(192,57,43,.10)}
+.warnbox.green{border-color:var(--good);background:rgba(30,132,73,.08)}
+.indiabox{border:1px solid var(--accent);border-radius:12px;padding:10px;margin-bottom:10px;font-size:12px}
+.bar-row{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:12px}
+.bar-row .lbl{width:100px;color:var(--muted)}
+.bar-track{flex:1;height:10px;background:var(--chip);border-radius:6px;overflow:hidden}
+.bar-fill{height:100%;background:var(--accent);border-radius:6px}
+.bar-row .val{width:48px;text-align:right;font-weight:700}
+.kv{display:flex;justify-content:space-between;font-size:13px;padding:5px 0;border-bottom:1px dashed var(--border)}
+.kv b{text-align:right}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:6px 4px;border-bottom:1px solid var(--border);text-align:left}
+nav{position:fixed;bottom:0;left:0;right:0;z-index:30;background:var(--card);border-top:1px solid var(--border);display:flex}
+nav button{flex:1;padding:8px 2px 10px;background:none;border:none;color:var(--muted);
+  font-size:10px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px}
+nav button .ic{font-size:18px}
+nav button.active{color:var(--accent);font-weight:700}
+#chart{width:100%;height:240px;display:block}
+.toast{position:fixed;top:56px;left:12px;right:12px;z-index:50;background:var(--card);
+  border:2px solid var(--accent);border-radius:12px;padding:12px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+.demo-watermark{font-size:10px;color:var(--warn);text-align:center;margin:2px 0 8px;font-weight:700;letter-spacing:1px}
+.small{font-size:11px}.mt8{margin-top:8px}.mt12{margin-top:12px}
+a{color:var(--accent)}
+details{font-size:13px}summary{cursor:pointer;font-weight:700;padding:4px 0}
+.chk-label{display:flex;align-items:flex-start;gap:8px;padding:10px 0;border-bottom:1px dashed var(--border);font-size:13px}
+.chk-label input[type=checkbox]{width:auto;margin-top:3px;flex-shrink:0}
+.tilt-gate{border:2px solid var(--bad);border-radius:14px;padding:16px;background:rgba(192,57,43,.06)}
+.mtx{width:100%;font-size:12px;text-align:center;border-collapse:collapse}
+.mtx th{padding:4px 2px;color:var(--muted);font-weight:400;font-size:10px}
+.mtx td{padding:6px 2px;font-weight:700;font-size:14px}
+.ar-item{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);font-size:12px}
+.ar-item .ar-del{background:var(--bad);color:#fff;border:none;border-radius:8px;padding:4px 10px;font-size:11px;cursor:pointer;flex-shrink:0}
+#j-equity{width:100%;height:160px;display:block;margin-top:8px;border-radius:8px;background:var(--chip)}
+.stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.stat-box{background:var(--chip);border-radius:10px;padding:10px;text-align:center}
+.stat-box .sv{font-size:20px;font-weight:800}
+.stat-box .sl{font-size:10px;color:var(--muted)}
+/* --- Session bar (IST) --- */
+.session-bar{display:flex;height:28px;border-radius:8px;overflow:hidden;margin:6px 0;font-size:9px;color:#fff;font-weight:700}
+.sb-seg{display:flex;align-items:center;justify-content:center;min-width:20px;position:relative}
+.sb-marker{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--text);z-index:2}
+.sb-labels{display:flex;justify-content:space-between;font-size:9px;color:var(--muted);margin-bottom:4px}
+/* --- Glossary tooltip --- */
+.gloss{cursor:pointer;border-bottom:1px dotted var(--muted)}
+.gloss-pop{position:fixed;bottom:90px;left:12px;right:12px;z-index:60;background:var(--card);
+  border:2px solid var(--accent);border-radius:14px;padding:14px;font-size:13px;box-shadow:0 8px 32px rgba(0,0,0,.3)}
+.gloss-pop .gp-close{float:right;background:var(--chip);border:1px solid var(--border);border-radius:8px;padding:4px 10px;color:var(--text);cursor:pointer;font-size:12px}
+/* --- Tour overlay --- */
+.tour-overlay{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:16px}
+.tour-card{background:var(--card);border-radius:16px;padding:20px;max-width:380px;width:100%;max-height:80vh;overflow-y:auto}
+.tour-card h2{font-size:18px;margin-bottom:8px}
+.tour-card p{font-size:14px;margin-bottom:12px}
+.tour-card .tour-dots{display:flex;gap:6px;justify-content:center;margin:12px 0}
+.tour-card .dot{width:8px;height:8px;border-radius:50%;background:var(--chip)}
+.tour-card .dot.on{background:var(--accent)}
+</style>
+</head>
+<body>
 
+<header>
+  <h1>📊 FX Helper</h1>
+  <span id="mode-badge" class="badge demo">DEMO</span>
+  <button id="btn-font-minus" class="icon-btn" title="Smaller text">A−</button>
+  <button id="btn-font-plus" class="icon-btn" title="Larger text">A+</button>
+  <button id="btn-theme" class="icon-btn" title="Theme">🌓</button>
+</header>
+
+<main>
+
+<!-- ==================== HOME ==================== -->
+<section class="screen" id="scr-home">
+  <div id="home-demo" class="demo-watermark">DEMO DATA — NOT REAL PRICES</div>
+  <div id="india-notice"></div>
+  <div id="home-tilt" class="warnbox red" style="display:none">
+    🛑 <b>Tilt protection active.</b> <span id="tilt-msg"></span>
+  </div>
+  <div id="home-warnings"></div>
+
+  <div class="card">
+    <div class="row">
+      <div style="flex:2"><label>Market</label><select id="sel-sym"></select></div>
+      <div style="flex:1"><label>Timeframe</label><select id="sel-tf"></select></div>
+    </div>
+    <div id="home-sessions" class="mt8"></div>
+    <div id="home-hours-hint" class="muted small mt8"></div>
+  </div>
+
+  <div class="card" id="home-card"><div class="muted" style="text-align:center">Loading…</div></div>
+  <button class="btn" id="btn-refresh">↻ Refresh now</button>
+  <button class="btn secondary" id="btn-goto-details">Open full analysis →</button>
+  <div id="alerts-box"></div>
+</section>
+
+<!-- ==================== MARKETS ==================== -->
+<section class="screen" id="scr-markets">
+  <div id="mk-demo" class="demo-watermark">DEMO DATA — NOT REAL PRICES</div>
+  <div class="card">
+    <h2>All markets</h2>
+    <div class="muted">🟢 = Tradeable in India (NSE/BSE futures) | 🟡 = Study only (not available to Indian residents)</div>
+    <div class="muted mt8">Timeframe for this list:</div>
+    <div class="chips" id="mk-tf-chips"></div>
+    <button class="btn" id="btn-scan">Scan all 11 markets</button>
+    <div id="scan-progress" class="muted small"></div>
+    <div class="muted small mt8" id="mk-note">In LIVE mode this uses ~11 data requests and runs slowly to stay inside the free limit.</div>
+  </div>
+  <div id="mk-list"></div>
+</section>
+
+<!-- ==================== DETAILS ==================== -->
+<section class="screen" id="scr-details">
+  <div id="d-demo" class="demo-watermark">DEMO DATA — NOT REAL PRICES</div>
+  <div class="card">
+    <div class="row">
+      <div style="flex:2"><label>Market</label><select id="d-sym"></select></div>
+      <div style="flex:1"><label>Timeframe</label><select id="d-tf"></select></div>
+    </div>
+    <div id="d-legal-badge" class="mt8"></div>
+  </div>
+  <div class="card">
+    <h2 id="d-title">Chart</h2>
+    <canvas id="chart"></canvas>
+    <div id="d-source" class="muted small mt8"></div>
+  </div>
+  <div class="card" id="d-signal-card"></div>
+  <div class="card" id="d-score-card"></div>
+
+  <div class="card" id="d-matrix-card">
+    <h2>Multi-timeframe direction</h2>
+    <div class="muted small">Uses cached data. In LIVE mode each TF costs 1 API request.</div>
+    <button class="btn secondary" id="btn-matrix">Load matrix</button>
+    <div id="d-matrix" class="mt8"></div>
+  </div>
+
+  <div class="card" id="d-checklist-card" style="display:none">
+    <h2>📋 Pre-trade checklist</h2>
+    <div class="muted small">Complete all 4 items to reveal the full trade plan. This is a discipline tool — it does not guarantee profit.</div>
+    <label class="chk-label"><input type="checkbox" class="chk-item" data-chk="htf">
+      <span>Higher-timeframe trend agrees with this direction <span id="chk-htf-auto" class="muted"></span></span></label>
+    <label class="chk-label"><input type="checkbox" class="chk-item" data-chk="cal">
+      <span>I checked the economic calendar for the next 2 hours</span></label>
+    <label class="chk-label"><input type="checkbox" class="chk-item" data-chk="risk">
+      <span>My position size uses ≤ 0.5% risk (see calculator below)</span></label>
+    <label class="chk-label"><input type="checkbox" class="chk-item" data-chk="calm">
+      <span>I am calm and not revenge-trading</span></label>
+    <div id="chk-status" class="muted mt8"></div>
+  </div>
+
+  <div class="card tilt-gate" id="d-tilt-gate" style="display:none">
+    <h2>🛑 Tilt lock active</h2>
+    <div class="warnbox red">You have logged 4+ consecutive losses. All BUY/SELL signals are paused to protect your account.</div>
+    <label>Write why you should keep trading today (minimum 20 characters):</label>
+    <textarea id="tilt-reason" rows="3" placeholder="Be honest with yourself…"></textarea>
+    <button class="btn danger" id="btn-tilt-unlock">Unlock signals for 2 hours</button>
+  </div>
+
+  <div class="card" id="d-plan-card"></div>
+  <div class="card" id="d-why-card"></div>
+  <div class="card" id="d-scen-card"></div>
+
+  <div class="card" id="d-calc-card">
+    <h2>Position size calculator</h2>
+    <div class="muted small">Default 0.5% risk. <b>Hard cap: 1%</b>. INR conversion rate is an ESTIMATE (₹83.5/$) — verify with your broker.</div>
+    <div class="row">
+      <div style="flex:1"><label>Account (₹)</label><input id="c-acct" type="number" min="0" step="any" value="100000"></div>
+      <div style="flex:1"><label>Account currency</label><select id="c-ccy"></select></div>
+    </div>
+    <div class="row">
+      <div style="flex:1"><label>Risk % per trade</label><input id="c-risk" type="number" min="0.1" max="1" step="0.1" value="0.5"></div>
+      <div style="flex:1"><label>USD→INR rate (estimate)</label><input id="c-conv" type="number" step="any" value="83.5"></div>
+    </div>
+    <div class="row">
+      <div style="flex:1"><label>Entry price</label><input id="c-entry" type="number" step="any"></div>
+      <div style="flex:1"><label>Stop loss price</label><input id="c-sl" type="number" step="any"></div>
+    </div>
+    <button class="btn secondary" id="btn-calc">Calculate size</button>
+    <div id="c-out" class="mt8"></div>
+  </div>
+</section>
+
+<!-- ==================== JOURNAL ==================== -->
+<section class="screen" id="scr-journal">
+  <div class="card">
+    <h2>Practice trade journal</h2>
+    <div class="muted small">Saved only on this phone. Nothing is uploaded anywhere.</div>
+    <div id="j-stats" class="mt8"></div>
+  </div>
+
+  <div class="card" id="j-analytics-card">
+    <h2>📊 Practice analytics (R-multiples)</h2>
+    <div class="muted small">Practice results only. Past demo performance ≠ future live results. R = reward ÷ risk.</div>
+    <div id="j-r-stats" class="stat-grid mt8"></div>
+    <canvas id="j-equity" width="600" height="160"></canvas>
+    <div id="j-breakdown" class="mt8"></div>
+    <div id="j-risk-ruin" class="mt8"></div>
+    <div id="j-style-analysis" class="mt8"></div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">Add / log practice trade</h3>
+    <div class="row">
+      <div style="flex:2"><label>Market</label><select id="j-sym"></select></div>
+      <div style="flex:1"><label>Direction</label><select id="j-dir"><option>BUY</option><option>SELL</option></select></div>
+    </div>
+    <div class="row">
+      <div style="flex:1"><label>Style</label><select id="j-style"><option>Scalp (5m/15m)</option><option>Intraday (30m/1h)</option><option>Swing (4h/1d)</option></select></div>
+      <div style="flex:1"><label>Status</label><select id="j-status"><option>OPEN</option><option>WIN</option><option>LOSS</option></select></div>
+    </div>
+    <div class="row">
+      <div style="flex:1"><label>Entry</label><input id="j-entry" type="number" step="any"></div>
+      <div style="flex:1"><label>Stop loss</label><input id="j-sl" type="number" step="any"></div>
+    </div>
+    <div class="row">
+      <div style="flex:1"><label>Take profit</label><input id="j-tp" type="number" step="any"></div>
+      <div style="flex:1"><label>Exit (if closed)</label><input id="j-exit" type="number" step="any"></div>
+    </div>
+    <label>Risk % used</label><input id="j-riskpct" type="number" step="0.1" value="0.5">
+    <label>Reason (why did you take it?)</label><textarea id="j-reason"></textarea>
+    <label>Feeling (calm / rushed / fearful / revenge…)</label><input id="j-feel" type="text">
+    <button class="btn" id="btn-j-add">Save trade</button>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Backup</h3>
+    <div class="row">
+      <button class="btn secondary" id="btn-j-export">⬇ Export JSON</button>
+      <button class="btn secondary" id="btn-j-export-csv">⬇ Export CSV</button>
+    </div>
+    <div class="row">
+      <button class="btn secondary" id="btn-j-import">⬆ Import JSON</button>
+    </div>
+    <input type="file" id="j-file" accept=".json" style="display:none">
+  </div>
+  <div id="j-list"></div>
+</section>
+
+<!-- ==================== SETTINGS ==================== -->
+<section class="screen" id="scr-settings">
+  <div class="card">
+    <h2>Data</h2>
+    <label>Data mode</label>
+    <select id="s-mode">
+      <option value="demo">DEMO (sample data, default)</option>
+      <option value="live">LIVE DATA (Twelve Data, needs key)</option>
+    </select>
+    <label>Twelve Data API key (stored only in this browser)</label>
+    <input id="s-key" type="password" placeholder="Paste key here" autocomplete="off">
+    <div class="muted small mt8">
+      Get a free key at twelvedata.com → sign up → Dashboard → API key.
+      Free limits (check their site): ~800 requests/day, 8/minute.
+      Your key never leaves your phone except to fetch prices from Twelve Data.
+    </div>
+  </div>
+  <div class="card">
+    <h2>Risk</h2>
+    <div class="row">
+      <div style="flex:1"><label>Account size</label><input id="s-acct" type="number" step="any"></div>
+      <div style="flex:1"><label>Account currency</label><select id="s-ccy"></select></div>
+    </div>
+    <label>Risk % per trade (default 0.5, hard cap 1%)</label>
+    <input id="s-risk" type="number" min="0.1" max="1" step="0.1">
+    <div class="muted small">The 1% hard cap cannot be overridden. This protects you from single-trade blow-ups.</div>
+    <label style="margin-top:10px"><input type="checkbox" id="s-news" style="width:auto"> News pause (pauses all signals)</label>
+    <div class="muted small">This app has no economic-calendar feed. Always check high-impact news yourself
+      (e.g. forexfactory.com/calendar) before deciding. Turn the pause on around big news.</div>
+  </div>
+  <div class="card">
+    <h2>Display</h2>
+    <label>Theme</label>
+    <select id="s-theme">
+      <option value="auto">Automatic (follow phone)</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+    <div class="row mt8">
+      <div style="flex:1"><label>Font size</label>
+        <select id="s-fontsize">
+          <option value="14">Small</option>
+          <option value="16" selected>Normal</option>
+          <option value="18">Large</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>🔔 Alert rules</h2>
+    <div class="muted small">Alerts only fire while this page is open. They <b>cannot</b> wake your phone or notify you when the app is closed.</div>
+    <div id="alert-rules-list" class="mt8"></div>
+    <div class="row mt8">
+      <div style="flex:2"><label>Market</label><select id="ar-sym"></select></div>
+      <div style="flex:1"><label>Timeframe</label><select id="ar-tf"></select></div>
+    </div>
+    <label>Minimum setup score to alert (0–100)</label>
+    <input id="ar-score" type="number" min="0" max="100" value="80">
+    <button class="btn secondary" id="btn-ar-add">Add alert rule</button>
+    <label style="margin-top:12px"><input type="checkbox" id="s-sound" style="width:auto"> Sound on alert</label>
+    <label><input type="checkbox" id="s-vibrate" style="width:auto"> Vibrate on alert (may not work on iPhone)</label>
+    <button class="btn secondary mt8" id="btn-test-alert">🔔 Test alert (also unlocks sound on iOS)</button>
+    <div class="muted small mt8">On iPhone, Safari blocks sound until you tap something. Tap "Test alert" once to unlock it.</div>
+  </div>
+
+  <div class="card">
+    <h2>Danger zone</h2>
+    <button class="btn danger" id="btn-clear">Clear ALL saved data on this phone</button>
+    <div class="muted small">Deletes key, settings, journal, alert rules and cached prices from this browser.</div>
+  </div>
+  <div class="card">
+    <h2>Honest status of this app</h2>
+    <div class="small">
+      ✅ Works in a browser: indicators, structure, rule-based scores, journal, calculator, checklist, tilt protection.<br>
+      🟡 Demo only until you add your own data key.<br>
+      🇮🇳 India mode is always ON. Only 🟢 pairs can be legally traded by Indian residents via NSE/BSE futures.<br>
+      🔴 Not possible here: alerts when browser is closed, guaranteed accuracy, news-calendar confirmation, placing trades.
+      This is a rule-based score — not a trained AI, not a probability, not a win rate. Every real trade is your own manual decision.
+    </div>
+  </div>
+</section>
+
+</main>
+
+<nav>
+  <button data-nav="scr-home" class="active"><span class="ic">🏠</span>Home</button>
+  <button data-nav="scr-markets"><span class="ic">📈</span>Markets</button>
+  <button data-nav="scr-details"><span class="ic">🔍</span>Details</button>
+  <button data-nav="scr-journal"><span class="ic">📓</span>Journal</button>
+  <button data-nav="scr-settings"><span class="ic">⚙️</span>Settings</button>
+</nav>
+
+<!-- Tour overlay (hidden by default) -->
+<div id="tour-overlay" class="tour-overlay" style="display:none">
+  <div class="tour-card" id="tour-card"></div>
+</div>
+
+<!-- Glossary popup (hidden by default) -->
+<div id="gloss-pop" class="gloss-pop" style="display:none">
+  <button class="gp-close" id="gp-close">✕ Close</button>
+  <div id="gp-content"></div>
+</div>
+
+<script>
+"use strict";
+/* ================================================================
+   PART 1 of 6: CONFIG, STATE, UTILITIES, DEMO DATA, SOUND, TILT
+   ================================================================ */
+
+/* ---- Market configuration ----
+   status: "actionable" = tradeable in India (NSE/BSE futures)
+           "study"     = analysis/learning only, NOT tradeable by Indian residents
+*/
+const SYMBOLS={
+  "USD/INR":{pip:.0025,dp:4,spread:.005,lot:1000,quote:"INR",base:83.50,vol:.0020,status:"actionable",note:"Most liquid INR pair. Trade as USDINR futures on NSE."},
+  "EUR/USD":{pip:.0001,dp:5,spread:.00010,lot:100000,quote:"USD",base:1.0850,vol:.0040,status:"actionable",note:"Trade as EURINR futures on NSE/BSE. Spot shown here may differ slightly from the futures price."},
+  "GBP/USD":{pip:.0001,dp:5,spread:.00015,lot:100000,quote:"USD",base:1.2720,vol:.0050,status:"actionable",note:"Trade as GBPINR futures on NSE/BSE. Spot shown here may differ slightly from the futures price."},
+  "USD/JPY":{pip:.01,dp:3,spread:.015,lot:100000,quote:"JPY",base:151.20,vol:.0050,status:"actionable",note:"Trade as JPYINR futures on NSE/BSE. Spot shown here may differ slightly from the futures price."},
+  "USD/CHF":{pip:.0001,dp:5,spread:.00015,lot:100000,quote:"CHF",base:.9050,vol:.0040,status:"study",note:"Not available on Indian exchanges. Study only."},
+  "USD/CAD":{pip:.0001,dp:5,spread:.00017,lot:100000,quote:"CAD",base:1.3590,vol:.0040,status:"study",note:"Not available on Indian exchanges. Study only."},
+  "AUD/USD":{pip:.0001,dp:5,spread:.00013,lot:100000,quote:"USD",base:.6540,vol:.0045,status:"study",note:"Not available on Indian exchanges. Study only."},
+  "NZD/USD":{pip:.0001,dp:5,spread:.00018,lot:100000,quote:"USD",base:.5980,vol:.0045,status:"study",note:"Not available on Indian exchanges. Study only."},
+  "EUR/GBP":{pip:.0001,dp:5,spread:.00018,lot:100000,quote:"GBP",base:.8530,vol:.0030,status:"study",note:"Not available on Indian exchanges. Study only."},
+  "EUR/JPY":{pip:.01,dp:3,spread:.020,lot:100000,quote:"JPY",base:164.10,vol:.0060,status:"study",note:"Not available on Indian exchanges. Study only."},
+  "XAU/USD":{pip:.1,dp:2,spread:.30,lot:100,quote:"USD",base:2330,vol:.0080,status:"study",note:"Gold spot not tradeable by Indian residents on forex platforms. MCX gold futures exist but track differently."}
+};
+const SYM_LIST=Object.keys(SYMBOLS);
+const INTERVALS={
+  "5m":{td:"5min",min:5,out:2000},"15m":{td:"15min",min:15,out:1200},
+  "30m":{td:"30min",min:30,out:1000},"1h":{td:"1h",min:60,out:800},
+  "4h":{td:"4h",min:240,out:500},"1d":{td:"1day",min:1440,out:400}
+};
+const TF_LIST=Object.keys(INTERVALS);
+const ACCT_CCYS=["INR","USD","EUR","GBP","JPY","AUD","CAD","CHF","NZD"];
+
+/* ---- Sessions in IST (no DST handling — approximate) ---- */
+const SESSIONS_IST=[
+  {name:"Sydney",  start:3.5,  end:12.5, color:"#6b7b8d"},
+  {name:"Tokyo",   start:5.5,  end:14.5, color:"#8e44ad"},
+  {name:"London",  start:13.5, end:22.5, color:"#2980b9"},
+  {name:"New York",start:19.5, end:4.5,  color:"#27ae60"}
+];
+/* Overlap: London+NY = 19:30–22:30 IST (your prime window) */
+
+/* ---- Glossary (tap any term to learn) ---- */
+const GLOSSARY={
+  "EMA":"Exponential Moving Average. Shows the average price over recent candles, giving more weight to recent ones. EMA 20 = fast trend, EMA 50 = medium, EMA 200 = long-term. Weakness: it lags behind price.",
+  "ADX":"Average Directional Index. Measures trend STRENGTH (not direction). Below 20 = weak/range, 20-25 = developing, above 25 = strong trend. Weakness: doesn't tell you which direction.",
+  "MACD":"Moving Average Convergence Divergence. Shows relationship between two EMAs. When MACD line crosses above signal line, momentum may be turning bullish. Weakness: lags, gives false signals in ranges.",
+  "RSI":"Relative Strength Index (0-100). Above 70 = potentially overbought, below 30 = potentially oversold. Weakness: in strong trends, RSI can stay overbought/oversold for a long time.",
+  "Stochastic":"Compares current close to the recent high-low range. Above 80 = overbought, below 20 = oversold. Weakness: very jumpy, gives many false signals.",
+  "ATR":"Average True Range. Measures how much price moves per candle on average. Used for stop-loss sizing and detecting abnormal volatility. Weakness: doesn't predict direction.",
+  "Bollinger Bands":"Bands drawn 2 standard deviations above and below a moving average. Price touching upper band ≠ sell signal. Weakness: in trends, price rides the band.",
+  "Swing High":"A candle whose high is higher than the candles on both sides. Only confirmed after those side candles have CLOSED. Used to map market structure.",
+  "Swing Low":"A candle whose low is lower than the candles on both sides. Only confirmed after those side candles have CLOSED. Used to map market structure.",
+  "Support":"A price level where buying pressure has historically stopped price from falling further. Not a guarantee — just a zone where buyers showed up before.",
+  "Resistance":"A price level where selling pressure has historically stopped price from rising further. Not a guarantee — just a zone where sellers showed up before.",
+  "Breakout":"When price moves beyond a support or resistance level with conviction. Can be real or false. Weakness: many breakouts fail.",
+  "Engulfing Candle":"A candle whose body completely covers the previous candle's body. Bullish engulfing = potential reversal up. Bearish engulfing = potential reversal down.",
+  "Inside Bar":"A candle completely inside the previous candle's range. Shows indecision/compression. The breakout direction matters.",
+  "Rejection Wick":"A long wick (shadow) on one side of a candle, showing price was pushed away from that level. Suggests buyers or sellers defended that price.",
+  "Round Number":"Psychologically important prices like 1.1000, 1.2500, 150.00. Traders place orders at round numbers, creating natural support/resistance.",
+  "Spread":"The difference between buy and sell price. This is a cost you pay on every trade. Tighter spread = cheaper to trade.",
+  "Pip":"The smallest standard price movement. For most pairs = 0.0001. For JPY pairs = 0.01. For USD/INR = 0.0025.",
+  "Lot":"Standard trade size. 1 standard lot in forex = 100,000 units of base currency. 1 lot of USDINR futures = $1,000 (set by NSE).",
+  "Risk/Reward":"How much you stand to gain vs how much you risk. 1.5 R:R means you risk ₹100 to potentially make ₹150. Below 1.5 is generally not worth it.",
+  "Drawdown":"The decline from your account's peak to its lowest point. A 10% drawdown means your account dropped 10% from its highest point.",
+  "R-Multiple":"Your profit or loss expressed as a multiple of your initial risk. +2R = made 2x your risk. -1R = lost your risk. Cleaner than rupees for comparing trades.",
+  "Tilt":"Emotional state after losses where you make increasingly irrational trades to 'win it back'. The #1 account killer for retail traders.",
+  "Session":"Major trading centers have active hours. London (1:30-10:30 PM IST) and New York (7:30 PM-4:30 AM IST) have the most volume. Overlap (7:30-10:30 PM IST) is often most active."
+};
+
+/* ---- Persistent state ---- */
+const SK="fxa_v3";
+function defState(){return{
+  mode:"demo",key:"",riskPct:.5,acctSize:100000,acctCcy:"INR",
+  theme:"auto",fontSize:16,newsPause:false,
+  selSym:"USD/INR",selTf:"1h",
+  journal:[],alerts:[],lastSignals:{},
+  alertRules:[],soundOn:true,vibrateOn:true,
+  tiltLockUntil:0,tourDone:false
+};}
+let S=defState();
+try{const r=localStorage.getItem(SK);if(r)S=Object.assign(defState(),JSON.parse(r));}catch(e){}
+function save(){try{localStorage.setItem(SK,JSON.stringify(S));}catch(e){toast("Storage full?");}}
+
+/* ---- Utilities ---- */
+function $(id){return document.getElementById(id);}
+function el(tag,cls,html){const e=document.createElement(tag);if(cls)e.className=cls;if(html!==undefined)e.innerHTML=html;return e;}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));}
+function fp(sym,v){return v==null||!isFinite(v)?"—":Number(v).toFixed(SYMBOLS[sym].dp);}
+function fn(v,d){return v==null||!isFinite(v)?"—":Number(v).toFixed(d==null?2:d);}
+function timeAgo(ms){const s=Math.max(0,Math.floor((Date.now()-ms)/1000));if(s<60)return s+"s ago";const m=Math.floor(s/60);if(m<60)return m+"m ago";const h=Math.floor(m/60);if(h<48)return h+"h "+(m%60)+"m ago";return Math.floor(h/24)+"d ago";}
+function fmtUTC(ms){const d=new Date(ms),p=n=>String(n).padStart(2,"0");return d.getUTCFullYear()+"-"+p(d.getUTCMonth()+1)+"-"+p(d.getUTCDate())+" "+p(d.getUTCHours())+":"+p(d.getUTCMinutes())+" UTC";}
+function fmtIST(ms){const d=new Date(ms+19800000),p=n=>String(n).padStart(2,"0");return p(d.getUTCHours())+":"+p(d.getUTCMinutes())+" IST";}
+function todayUTC(){const d=new Date();return d.getUTCFullYear()+"-"+String(d.getUTCMonth()+1).padStart(2,"0")+"-"+String(d.getUTCDate()).padStart(2,"0");}
+function isWeekend(){const d=new Date(),w=d.getUTCDay(),h=d.getUTCHours();return w===6||(w===0&&h<21)||(w===5&&h>=21);}
+function toast(msg,ms){const t=el("div","toast",esc(msg));document.body.appendChild(t);setTimeout(()=>t.remove(),ms||3500);}
+function pushAlert(msg){S.alerts.unshift({t:Date.now(),msg});S.alerts=S.alerts.slice(0,20);save();renderAlerts();}
+
+/* ---- Sound & vibration ---- */
+let _actx=null;
+function playBeep(){if(!S.soundOn)return;try{if(!_actx)_actx=new(window.AudioContext||window.webkitAudioContext)();if(_actx.state==="suspended")_actx.resume();const o=_actx.createOscillator(),g=_actx.createGain();o.connect(g);g.connect(_actx.destination);o.frequency.value=880;g.gain.value=.3;o.start();o.stop(_actx.currentTime+.25);}catch(e){}}
+function doVibrate(){if(S.vibrateOn&&navigator.vibrate)navigator.vibrate([200,100,200]);}
+function fireAlert(msg){pushAlert(msg);playBeep();doVibrate();}
+
+/* ---- Tilt protection ---- */
+function consecLosses(){let c=0;const cl=S.journal.filter(j=>j.status==="WIN"||j.status==="LOSS").reverse();for(const j of cl){if(j.status==="LOSS")c++;else break;}return c;}
+function tiltLocked(){if(S.tiltLockUntil>Date.now())return false;if(consecLosses()>=4)return true;return false;}
+
+/* ---- Deterministic demo data ---- */
+function hashStr(s){let h=1779033703^s.length;for(let i=0;i<s.length;i++){h=Math.imul(h^s.charCodeAt(i),3432918353);h=(h<<13)|(h>>>19);}return h>>>0;}
+function mb32(a){return function(){a|=0;a=(a+0x6D2B79F5)|0;let t=Math.imul(a^(a>>>15),1|a);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296;};}
+function demoCandles(sym,tf){
+  const c=SYMBOLS[sym],iv=INTERVALS[tf],n=Math.min(iv.out,600),rnd=mb32(hashStr(sym+"|"+tf));
+  const step=iv.min*60000,end=Math.floor(Date.now()/step)*step-step;
+  const vol=c.base*c.vol*Math.sqrt(iv.min/240);
+  let p=c.base*(.98+rnd()*.04),dr=0;const out=[];
+  for(let i=n-1;i>=0;i--){
+    const t=end-i*step;if(i%90===0)dr=(rnd()-.48)*vol*1.6;
+    const o=p,sh=(rnd()+rnd()+rnd()-1.5)/1.5;let cl=o+dr+sh*vol;
+    const h=Math.max(o,cl)+rnd()*vol*.6,l=Math.min(o,cl)-rnd()*vol*.6;
+    p=cl;out.unshift({t,o,h,l,c:cl});
+  }
+  return out;
+}
+function completed(candles,tf){
+  const step=INTERVALS[tf].min*60000,now=Date.now();
+  while(candles.length&&candles[candles.length-1].t+step>now)candles.pop();
+  return candles;
+}
+
+/* ---- IST time helpers ---- */
+function nowISThours(){const d=new Date();const ist=new Date(d.getTime()+19800000);return ist.getUTCHours()+ist.getUTCMinutes()/60;}
+function activeSessions(){
+  const h=nowISThours();const active=[];
+  for(const s of SESSIONS_IST){
+    if(s.start<s.end){if(h>=s.start&&h<s.end)active.push(s.name);}
+    else{if(h>=s.start||h<s.end)active.push(s.name);}
+  }
+  /* Check London/NY overlap: 19:30-22:30 IST */
+  if(h>=19.5&&h<22.5)active.push("London+NY overlap");
+  return active;
+}
+function goodHoursHint(){
+  const h=nowISThours();
+  if(h>=7&&h<11)return "Your morning window (7-11 AM IST). Tokyo session active. Lower volatility for majors.";
+  if(h>=19.5&&h<22.5)return "⭐ Your PRIME window: London+NY overlap (7:30-10:30 PM IST). Highest volume and volatility.";
+  if(h>=21&&h<24)return "Your evening window (9 PM-12 AM IST). NY session active. Good volatility.";
+  if(h>=13.5&&h<22.5)return "London session active. Good volatility for EUR, GBP pairs.";
+  return "Outside your preferred hours. Consider waiting for 7 AM or 9 PM IST.";
+}
+
+/* ==== END OF PART 1. Part 2 (indicators) follows. ==== */
+/* ================================================================
+   PART 2 of 6: INDICATOR MATH + SWINGS + MARKET STRUCTURE
+   ================================================================ */
+
+/* ---- series helpers ---- */
+function closesOf(candles){return candles.map(c=>c.c);}
+function lastVal(arr){for(let i=arr.length-1;i>=0;i--){if(arr[i]!=null&&isFinite(arr[i]))return arr[i];}return null;}
+function prevVal(arr){let seen=0;for(let i=arr.length-1;i>=0;i--){if(arr[i]!=null&&isFinite(arr[i])){seen++;if(seen===2)return arr[i];}}return null;}
+function smoothSeries(vals,n){
+  const out=new Array(vals.length).fill(null);
+  for(let i=n-1;i<vals.length;i++){
+    let ok=true,sum=0;
+    for(let j=i-n+1;j<=i;j++){
+      if(vals[j]==null||!isFinite(vals[j])){ok=false;break;}
+      sum+=vals[j];
+    }
+    if(ok)out[i]=sum/n;
+  }
+  return out;
+}
+
+/* ---- SMA ---- */
+function smaSeries(vals,n){
+  const out=new Array(vals.length).fill(null);
+  let sum=0;
+  for(let i=0;i<vals.length;i++){
+    sum+=vals[i];
+    if(i>=n)sum-=vals[i-n];
+    if(i>=n-1)out[i]=sum/n;
+  }
+  return out;
+}
+
+/* ---- EMA (seeded with SMA of first n values) ---- */
+function emaSeries(vals,n){
+  const out=new Array(vals.length).fill(null);
+  if(vals.length<n)return out;
+  const k=2/(n+1);
+  let sum=0;
+  for(let i=0;i<n;i++)sum+=vals[i];
+  let prev=sum/n;
+  out[n-1]=prev;
+  for(let i=n;i<vals.length;i++){
+    prev=vals[i]*k+prev*(1-k);
+    out[i]=prev;
+  }
+  return out;
+}
+
+/* ---- RSI (Wilder smoothing), default 14 ---- */
+function rsiSeries(closes,n){
+  n=n||14;
+  const out=new Array(closes.length).fill(null);
+  if(closes.length<=n)return out;
+  let g=0,l=0;
+  for(let i=1;i<=n;i++){
+    const ch=closes[i]-closes[i-1];
+    if(ch>0)g+=ch;else l-=ch;
+  }
+  let ag=g/n,al=l/n;
+  out[n]=al===0?100:100-100/(1+ag/al);
+  for(let i=n+1;i<closes.length;i++){
+    const ch=closes[i]-closes[i-1];
+    ag=(ag*(n-1)+(ch>0?ch:0))/n;
+    al=(al*(n-1)+(ch<0?-ch:0))/n;
+    out[i]=al===0?100:100-100/(1+ag/al);
+  }
+  return out;
+}
+
+/* ---- Stochastic (14,3,3): %K slowed, %D = SMA3 of %K ---- */
+function stochSeries(candles,kN,slowN,dN){
+  kN=kN||14;slowN=slowN||3;dN=dN||3;
+  const len=candles.length;
+  const fast=new Array(len).fill(null);
+  for(let i=kN-1;i<len;i++){
+    let hh=-Infinity,ll=Infinity;
+    for(let j=i-kN+1;j<=i;j++){
+      if(candles[j].h>hh)hh=candles[j].h;
+      if(candles[j].l<ll)ll=candles[j].l;
+    }
+    fast[i]=hh===ll?50:(candles[i].c-ll)/(hh-ll)*100;
+  }
+  const k=smoothSeries(fast,slowN);
+  const d=smoothSeries(k,dN);
+  return {k,d};
+}
+
+/* ---- MACD (12,26,9) ---- */
+function macdSeries(closes){
+  const fast=emaSeries(closes,12),slow=emaSeries(closes,26);
+  const len=closes.length;
+  const macd=new Array(len).fill(null);
+  for(let i=0;i<len;i++){
+    if(fast[i]!=null&&slow[i]!=null)macd[i]=fast[i]-slow[i];
+  }
+  const sig=new Array(len).fill(null);
+  const k=2/(9+1);
+  let start=-1;
+  for(let i=8;i<len;i++){
+    let ok=true;
+    for(let j=i-8;j<=i;j++)if(macd[j]==null){ok=false;break;}
+    if(ok){start=i;break;}
+  }
+  if(start>=0){
+    let sum=0;for(let j=start-8;j<=start;j++)sum+=macd[j];
+    let prev=sum/9;sig[start]=prev;
+    for(let i=start+1;i<len;i++){prev=macd[i]*k+prev*(1-k);sig[i]=prev;}
+  }
+  const hist=new Array(len).fill(null);
+  for(let i=0;i<len;i++){if(macd[i]!=null&&sig[i]!=null)hist[i]=macd[i]-sig[i];}
+  return {macd,sig,hist};
+}
+
+/* ---- ATR (Wilder), default 14 ---- */
+function atrSeries(candles,n){
+  n=n||14;
+  const len=candles.length,out=new Array(len).fill(null);
+  if(len<=n)return out;
+  const tr=new Array(len).fill(0);
+  for(let i=1;i<len;i++){
+    const h=candles[i].h,l=candles[i].l,pc=candles[i-1].c;
+    tr[i]=Math.max(h-l,Math.abs(h-pc),Math.abs(l-pc));
+  }
+  let sum=0;for(let i=1;i<=n;i++)sum+=tr[i];
+  let prev=sum/n;out[n]=prev;
+  for(let i=n+1;i<len;i++){prev=(prev*(n-1)+tr[i])/n;out[i]=prev;}
+  return out;
+}
+
+/* ---- ADX (Wilder), default 14. Returns {adx, pdi, ndi} ---- */
+function adxSeries(candles,n){
+  n=n||14;
+  const len=candles.length;
+  const adx=new Array(len).fill(null),pdiA=new Array(len).fill(null),ndiA=new Array(len).fill(null);
+  if(len<=2*n)return {adx:adx,pdi:pdiA,ndi:ndiA};
+  const tr=new Array(len).fill(0),pdm=new Array(len).fill(0),ndm=new Array(len).fill(0);
+  for(let i=1;i<len;i++){
+    const h=candles[i].h,l=candles[i].l,ph=candles[i-1].h,pl=candles[i-1].l,pc=candles[i-1].c;
+    tr[i]=Math.max(h-l,Math.abs(h-pc),Math.abs(l-pc));
+    const up=h-ph,dn=pl-l;
+    pdm[i]=(up>dn&&up>0)?up:0;
+    ndm[i]=(dn>up&&dn>0)?dn:0;
+  }
+  let str=0,sp=0,sn=0;
+  for(let i=1;i<=n;i++){str+=tr[i];sp+=pdm[i];sn+=ndm[i];}
+  const dx=new Array(len).fill(null);
+  function writeDI(i,strV,spV,snV){
+    const p=strV===0?0:100*spV/strV;
+    const d=strV===0?0:100*snV/strV;
+    pdiA[i]=p;ndiA[i]=d;
+    dx[i]=(p+d)===0?0:100*Math.abs(p-d)/(p+d);
+  }
+  writeDI(n,str,sp,sn);
+  for(let i=n+1;i<len;i++){
+    str=str-str/n+tr[i];
+    sp=sp-sp/n+pdm[i];
+    sn=sn-sn/n+ndm[i];
+    writeDI(i,str,sp,sn);
+  }
+  if(len>2*n-1){
+    let sum=0;for(let i=n;i<=2*n-1;i++)sum+=dx[i];
+    let prev=sum/n;adx[2*n-1]=prev;
+    for(let i=2*n;i<len;i++){prev=(prev*(n-1)+dx[i])/n;adx[i]=prev;}
+  }
+  return {adx:adx,pdi:pdiA,ndi:ndiA};
+}
+
+/* ---- Bollinger Bands (20, 2) ---- */
+function bbSeries(closes,n,mult){
+  n=n||20;mult=mult||2;
+  const len=closes.length;
+  const mid=new Array(len).fill(null),up=new Array(len).fill(null),lo=new Array(len).fill(null);
+  for(let i=n-1;i<len;i++){
+    let sum=0;for(let j=i-n+1;j<=i;j++)sum+=closes[j];
+    const m=sum/n;
+    let v=0;for(let j=i-n+1;j<=i;j++){const d=closes[j]-m;v+=d*d;}
+    const sd=Math.sqrt(v/n);
+    mid[i]=m;up[i]=m+mult*sd;lo[i]=m-mult*sd;
+  }
+  return {mid:mid,up:up,lo:lo};
+}
+
+/* ---- Volatility percentile: where is current ATR vs recent history? ---- */
+function atrPercentile(atrArr,lookback){
+  lookback=lookback||100;
+  const vals=[];
+  for(let i=atrArr.length-1;i>=0&&vals.length<lookback;i--){
+    if(atrArr[i]!=null&&isFinite(atrArr[i]))vals.push(atrArr[i]);
+  }
+  if(vals.length<20)return null;
+  const cur=vals[0];
+  let below=0;
+  for(const v of vals)if(v<=cur)below++;
+  return Math.round(below/vals.length*100);
+}
+
+/* ---- Confirmed swing highs & lows ---- */
+function findSwings(candles,left,right){
+  left=left||3;right=right||3;
+  const len=candles.length,swings=[];
+  for(let i=left;i<len-right;i++){
+    let isH=true,isL=true;
+    for(let j=i-left;j<=i+right;j++){
+      if(j===i)continue;
+      if(candles[j].h>=candles[i].h)isH=false;
+      if(candles[j].l<=candles[i].l)isL=false;
+    }
+    if(isH)swings.push({type:"H",idx:i,price:candles[i].h,t:candles[i].t});
+    if(isL)swings.push({type:"L",idx:i,price:candles[i].l,t:candles[i].t});
+  }
+  return swings;
+}
+
+/* ---- Market structure: HH/HL/LH/LL, trend, BOS, CHoCH ---- */
+function marketStructure(candles){
+  const sw=findSwings(candles,3,3);
+  function label(arr){
+    const out=[];
+    for(let i=0;i<arr.length;i++){
+      let l=null;
+      if(i>0){
+        if(arr[i].type==="H")l=arr[i].price>arr[i-1].price?"HH":"LH";
+        else l=arr[i].price>arr[i-1].price?"HL":"LL";
+      }
+      out.push(Object.assign({lbl:l},arr[i]));
+    }
+    return out;
+  }
+  const H=label(sw.filter(s=>s.type==="H"));
+  const L=label(sw.filter(s=>s.type==="L"));
+  const lastH=H.slice(-3),lastL=L.slice(-3);
+  const hLbls=lastH.map(s=>s.lbl).filter(Boolean);
+  const lLbls=lastL.map(s=>s.lbl).filter(Boolean);
+  const hh=hLbls.filter(x=>x==="HH").length,lh=hLbls.filter(x=>x==="LH").length;
+  const hl=lLbls.filter(x=>x==="HL").length,ll=lLbls.filter(x=>x==="LL").length;
+  let trend="mixed";
+  if(hh>=1&&hl>=1&&lh===0&&ll===0)trend="up";
+  else if(lh>=1&&ll>=1&&hh===0&&hl===0)trend="down";
+
+  const lastC=candles[candles.length-1].c;
+  const recentH=H.length?H[H.length-1]:null;
+  const recentL=L.length?L[L.length-1]:null;
+  let bos=null,choch=null;
+  if(trend==="up"&&recentH&&lastC>recentH.price)bos={dir:"up",level:recentH.price};
+  if(trend==="down"&&recentL&&lastC<recentL.price)bos={dir:"down",level:recentL.price};
+  if(trend==="up"&&recentL&&lastC<recentL.price)choch={dir:"down",level:recentL.price};
+  if(trend==="down"&&recentH&&lastC>recentH.price)choch={dir:"up",level:recentH.price};
+
+  return {trend:trend,highs:H,lows:L,lastSwingH:recentH,lastSwingL:recentL,bos:bos,choch:choch};
+}
+
+/* ---- Breakout / false breakout / retest ---- */
+function breakoutAnalysis(candles,struct,atrVal){
+  const len=candles.length;
+  const res={breakout:null,falseBreakout:null,retest:null};
+  if(!atrVal||!isFinite(atrVal)||len<30)return res;
+  const lvlH=struct.lastSwingH?struct.lastSwingH.price:null;
+  const lvlL=struct.lastSwingL?struct.lastSwingL.price:null;
+  const last=candles[len-1],prev=candles[len-2];
+  const buf=atrVal*0.25;
+
+  if(lvlH&&prev.c<=lvlH&&last.c>lvlH+buf)
+    res.breakout={dir:"up",level:lvlH,note:"Last candle closed above the previous confirmed swing high"};
+  if(lvlL&&prev.c>=lvlL&&last.c<lvlL-buf)
+    res.breakout={dir:"down",level:lvlL,note:"Last candle closed below the previous confirmed swing low"};
+
+  const look=12;
+  if(lvlH){
+    for(let i=Math.max(0,len-1-look);i<len-1;i++){
+      if(candles[i].h>lvlH+buf&&last.c<lvlH){
+        res.falseBreakout={dir:"up",level:lvlH,note:"Price poked above the swing high but closed back below — possible stop hunt / bull trap"};
+        break;
+      }
+    }
+  }
+  if(lvlL){
+    for(let i=Math.max(0,len-1-look);i<len-1;i++){
+      if(candles[i].l<lvlL-buf&&last.c>lvlL){
+        res.falseBreakout={dir:"down",level:lvlL,note:"Price poked below the swing low but closed back above — possible stop hunt / bear trap"};
+        break;
+      }
+    }
+  }
+
+  function findRetest(level,dir){
+    for(let i=Math.max(2,len-15);i<len-1;i++){
+      if(dir==="up"&&candles[i-1].c<=level&&candles[i].c>level+buf){
+        for(let j=i+1;j<len;j++){
+          if(candles[j].l<=level+atrVal*0.5&&candles[j].c>level)
+            return j===len-1
+              ?{dir:dir,level:level,note:"Breakout retest happening on the last closed candle"}
+              :{dir:dir,level:level,note:"Breakout was retested and held (so far)"};
+        }
+        return null;
+      }
+      if(dir==="down"&&candles[i-1].c>=level&&candles[i].c<level-buf){
+        for(let j=i+1;j<len;j++){
+          if(candles[j].h>=level-atrVal*0.5&&candles[j].c<level)
+            return j===len-1
+              ?{dir:dir,level:level,note:"Breakdown retest happening on the last closed candle"}
+              :{dir:dir,level:level,note:"Breakdown was retested and held (so far)"};
+        }
+        return null;
+      }
+    }
+    return null;
+  }
+  if(lvlH)res.retest=findRetest(lvlH,"up");
+  if(!res.retest&&lvlL)res.retest=findRetest(lvlL,"down");
+  return res;
+}
+
+/* ==== END OF PART 2 ==== */
