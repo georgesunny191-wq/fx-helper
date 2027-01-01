@@ -1186,7 +1186,7 @@ function decideSignal(res){
 }
 
 /* ==== END OF PART 3 ==== */
-  /* ================================================================
+/* ================================================================
    PART 4 of 6: TRADE PLANS, SCENARIOS, CALCULATOR, JOURNAL MATH
    ================================================================ */
 
@@ -1342,4 +1342,74 @@ function calcPosition(sym,acct,acctCcy,riskPct,entry,sl,conv){
   out.riskAmt=riskAmt;out.slPips=slDistPips;out.pipValPerLot=pipValPerLot;
   out.lots=lots;out.mini=mini;out.micro=micro;out.suggested=nearestMicro;
   out.riskPctUsed=riskPct;out.conv=conv;
-  if(slDistPips<2)out.msgs.push("⚠️ 
+  if(slDistPips<2)out.msgs.push("⚠️ Stop distance under 2 pips is unrealistically tight for this pair — spread alone is about "+fn(cfg.spread/cfg.pip,1)+" pips.");
+  if(lots>10)out.msgs.push("⚠️ "+fn(lots,2)+" lots is a very large size. Double-check every input — especially the stop distance and conversion rate.");
+  if(cfg.quote!==acctCcy)out.msgs.push("ℹ️ Conversion used: 1 "+cfg.quote+" = "+fn(conv,4)+" "+acctCcy+". If this rate is wrong, the size is wrong — verify it.");
+  if(acctCcy==="INR")out.msgs.push("ℹ️ INR accounts: Indian exchange contracts are fixed-size lots (e.g. USDINR = $1000 per lot). Round DOWN to whole contracts and check your broker's margin requirement.");
+  return out;
+}
+
+function tradeR(j){
+  if(j.status!=="WIN"&&j.status!=="LOSS")return null;
+  const risk=Math.abs(j.entry-j.sl);
+  if(!risk||risk<=0)return null;
+  let exit=j.exit;
+  if(exit==null||!isFinite(exit))exit=(j.status==="WIN")?j.tp:j.sl;
+  if(exit==null||!isFinite(exit))return j.status==="WIN"?1:-1;
+  const pnl=(j.dir==="BUY")?(exit-j.entry):(j.entry-exit);
+  return pnl/risk;
+}
+
+function journalAnalytics(){
+  const closed=S.journal.map(j=>({j:j,r:tradeR(j)})).filter(x=>x.r!=null&&isFinite(x.r));
+  const open=S.journal.filter(j=>j.status==="OPEN").length;
+  const a={n:closed.length,open:open,wins:0,losses:0,winRate:null,avgR:null,totalR:0,
+    equity:[],maxStreakL:0,maxStreakW:0,byStyle:{},byFeel:{},byPair:{},riskRuin:null};
+  let eq=0,streak=0,maxL=0,maxW=0;
+  for(const x of closed){
+    a.totalR+=x.r;eq+=x.r;a.equity.push(eq);
+    if(x.r>0){a.wins++;streak=streak>0?streak+1:1;if(streak>maxW)maxW=streak;}
+    else{a.losses++;streak=streak<0?streak-1:-1;if(-streak>maxL)maxL=-streak;}
+    const st=x.j.style||"Unspecified";
+    a.byStyle[st]=a.byStyle[st]||{n:0,totalR:0};a.byStyle[st].n++;a.byStyle[st].totalR+=x.r;
+    const feel=(x.j.feel||"").trim().toLowerCase()||"unspecified";
+    a.byFeel[feel]=a.byFeel[feel]||{n:0,totalR:0};a.byFeel[feel].n++;a.byFeel[feel].totalR+=x.r;
+    const pr=x.j.sym||"?";
+    a.byPair[pr]=a.byPair[pr]||{n:0,totalR:0};a.byPair[pr].n++;a.byPair[pr].totalR+=x.r;
+  }
+  if(a.n>0){a.winRate=a.wins/a.n*100;a.avgR=a.totalR/a.n;}
+  a.maxStreakL=maxL;a.maxStreakW=maxW;
+  if(a.n>=20){
+    const pL=a.losses/a.n;
+    a.riskRuin={
+      pL:pL,
+      p10:Math.pow(pL,10)*100,
+      note:"Estimated from your "+a.n+" practice trades. Statistical estimate only — markets change and past streaks do not predict future ones."
+    };
+  }
+  return a;
+}
+
+function journalWarnings(){
+  const w=[];
+  const today=todayUTC();
+  const todayTrades=S.journal.filter(j=>j.date===today);
+  if(todayTrades.length>=3)w.push("⚠️ You have logged "+todayTrades.length+" trades today. Overtrading is the #1 beginner mistake — consider stopping for today.");
+  const cl=consecLosses();
+  if(cl>=4)w.push("🛑 "+cl+" losses in a row. Tilt lock is active on the Details screen.");
+  else if(cl>=2)w.push("⚠️ "+cl+" losses in a row. Step away for at least an hour before your next decision.");
+  const riskPct=S.riskPct||0.5;
+  let dayR=0;
+  for(const j of todayTrades){const r=tradeR(j);if(r!=null&&r<0)dayR+=r;}
+  const dayLossPct=-dayR*riskPct;
+  if(dayLossPct>=1.5)w.push("🛑 Estimated daily loss ≈ "+fn(dayLossPct,1)+"% of account (based on logged risk %). Daily stop reached — no more trades today.");
+  const openTrades=S.journal.filter(j=>j.status==="OPEN");
+  const usdBets=openTrades.filter(j=>{
+    const b=j.sym.slice(0,3),q=j.sym.slice(4,7);
+    return (q==="USD"&&j.dir==="SELL")||(b==="USD"&&j.dir==="BUY");
+  });
+  if(usdBets.length>=2)w.push("⚠️ You have "+usdBets.length+" open trades that are all the same USD bet ("+usdBets.map(j=>j.sym).join(", ")+"). If the dollar moves against you, they ALL lose together.");
+  return w;
+}
+
+/* ==== END OF PART 4 ==== */
