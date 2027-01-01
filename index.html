@@ -1905,3 +1905,396 @@ async function loadMatrix(){
 }
 
 /* ==== END OF PART 5 ==== */
+/* ================================================================
+   PART 6 of 6: JOURNAL UI, SETTINGS, ALERTS, TOUR, STARTUP
+   ================================================================ */
+
+function renderJournal(){
+  const a=journalAnalytics();
+  $("j-stats").innerHTML='<span class="pill up">'+a.wins+" wins</span> "
+    +'<span class="pill dn">'+a.losses+" losses</span> "
+    +'<span class="pill flat">'+a.open+" open</span> "
+    +(a.n?'<span class="pill warn">total '+fn(a.totalR,1)+"R</span>":"");
+
+  const rs=$("j-r-stats");
+  if(a.n===0){
+    rs.innerHTML='<div class="muted small" style="grid-column:1/3">No closed practice trades yet. Log trades as WIN or LOSS to unlock analytics.</div>';
+    $("j-breakdown").innerHTML="";$("j-risk-ruin").innerHTML="";$("j-style-analysis").innerHTML="";
+    drawEquity([]);
+  }else{
+    rs.innerHTML='<div class="stat-box"><div class="sv">'+(a.winRate!=null?fn(a.winRate,0)+"%":"—")+'</div><div class="sl">Win rate (practice)</div></div>'
+      +'<div class="stat-box"><div class="sv">'+fn(a.avgR,2)+'R</div><div class="sl">Avg per trade</div></div>'
+      +'<div class="stat-box"><div class="sv">'+fn(a.totalR,1)+'R</div><div class="sl">Total R</div></div>'
+      +'<div class="stat-box"><div class="sv">'+a.maxStreakL+'</div><div class="sl">Worst losing streak</div></div>';
+    drawEquity(a.equity);
+
+    let bd="<h3>By pair</h3>";
+    const pairs=Object.keys(a.byPair).sort((x,y)=>a.byPair[y].totalR-a.byPair[x].totalR);
+    for(const p of pairs){const v=a.byPair[p];bd+='<div class="kv"><span>'+esc(p)+" ("+v.n+')</span><b style="color:'+(v.totalR>=0?"var(--good)":"var(--bad)")+'">'+fn(v.totalR,1)+"R</b></div>";}
+    bd+="<h3>By feeling</h3>";
+    const feels=Object.keys(a.byFeel).sort((x,y)=>a.byFeel[y].totalR-a.byFeel[x].totalR);
+    for(const f of feels){const v=a.byFeel[f];bd+='<div class="kv"><span>'+esc(f)+" ("+v.n+')</span><b style="color:'+(v.totalR>=0?"var(--good)":"var(--bad)")+'">'+fn(v.totalR,1)+"R</b></div>";}
+    $("j-breakdown").innerHTML=bd;
+
+    let sa="<h3>Which style suits you (from your data)</h3>";
+    const styles=Object.keys(a.byStyle);
+    if(!styles.length)sa+='<div class="muted small">Tag trades with a style to unlock this.</div>';
+    else{
+      for(const s of styles){const v=a.byStyle[s];sa+='<div class="kv"><span>'+esc(s)+" ("+v.n+')</span><b style="color:'+(v.totalR>=0?"var(--good)":"var(--bad)")+'">'+fn(v.totalR,1)+"R avg "+fn(v.totalR/v.n,2)+"R</b></div>";}
+      sa+='<div class="muted small mt8">Practice data only. Small samples mislead — 30+ trades per style before concluding anything.</div>';
+    }
+    $("j-style-analysis").innerHTML=sa;
+
+    if(a.riskRuin){
+      $("j-risk-ruin").innerHTML='<div class="indiabox">📉 <b>Losing-streak reality check:</b> with your practice win rate, '
+        +"a streak of 10 straight losses has roughly a "+(a.riskRuin.p10<0.01?"&lt;0.01":fn(a.riskRuin.p10,2))+"% chance per 10-trade block. "
+        +"At 0.5% risk that streak costs ≈5% of your account. At 5% risk it costs ≈40%. "
+        +"<br><span class='muted'>"+esc(a.riskRuin.note)+"</span></div>";
+    }else{
+      $("j-risk-ruin").innerHTML='<div class="muted small">Risk-of-ruin estimate unlocks after 20 closed practice trades.</div>';
+    }
+  }
+
+  const list=$("j-list");list.innerHTML="";
+  const sorted=S.journal.slice().sort((a,b)=>b.id-a.id);
+  for(const j of sorted){
+    const r=tradeR(j);
+    const item=el("div","list-item");
+    const statusPill=j.status==="WIN"?'<span class="pill up">WIN</span>':(j.status==="LOSS"?'<span class="pill dn">LOSS</span>':'<span class="pill flat">OPEN</span>');
+    item.innerHTML='<div style="flex:1"><div><b>'+esc(j.sym)+"</b> "+statusPill
+      +(r!=null?' <span class="pill '+(r>=0?"up":"dn")+'">'+fn(r,2)+"R</span>":"")
+      +'</div><div class="muted small">'+esc(j.dir)+" @ "+esc(j.entry)+" · SL "+esc(j.sl)+" · "+esc(j.style||"")
+      +" · "+esc(j.date||"")+(j.feel?" · felt: "+esc(j.feel):"")+"</div>"
+      +(j.reason?'<div class="small muted">"'+esc(j.reason.slice(0,120))+'"</div>':"")
+      +'</div><button class="ar-del">✕</button>';
+    item.querySelector(".ar-del").onclick=e=>{
+      e.stopPropagation();
+      if(confirm("Delete this journal entry?")){S.journal=S.journal.filter(x=>x.id!==j.id);save();renderJournal();}
+    };
+    item.onclick=()=>{
+      if(j.status==="OPEN"){
+        const st=prompt("Close this trade? Type WIN or LOSS (or leave empty to cancel):");
+        if(st==="WIN"||st==="LOSS"){
+          const ex=prompt("Exit price (optional, press Cancel to skip):");
+          if(ex!==null&&ex!==""&&isFinite(Number(ex)))j.exit=Number(ex);
+          j.status=st;save();renderJournal();renderHomeWarnings();
+          if(st==="LOSS"&&consecLosses()>=4)fireAlert("4 consecutive losses logged — tilt lock is now active.");
+        }
+      }
+    };
+    list.appendChild(item);
+  }
+}
+
+function drawEquity(eq){
+  const c=$("j-equity");if(!c)return;
+  const ctx=c.getContext("2d");
+  const dpr=window.devicePixelRatio||1;
+  const W=c.clientWidth||340,H=160;
+  c.width=W*dpr;c.height=H*dpr;ctx.scale(dpr,dpr);
+  const dark=document.documentElement.getAttribute("data-theme")==="dark";
+  ctx.fillStyle=dark?"#233040":"#e8eef3";ctx.fillRect(0,0,W,H);
+  ctx.fillStyle=dark?"#8fa0b3":"#5d6d7e";ctx.font="11px sans-serif";
+  if(!eq||!eq.length){ctx.fillText("Equity curve (in R) appears after closed trades",12,H/2);return;}
+  let lo=Math.min(0,...eq),hi=Math.max(0.5,...eq);
+  const pad=(hi-lo)*0.1;lo-=pad;hi+=pad;
+  const x=i=>10+i*(W-20)/Math.max(1,eq.length-1);
+  const y=v=>8+(1-(v-lo)/(hi-lo))*(H-16);
+
+  ctx.strokeStyle=dark?"#2c3947":"#c9d2da";
+  ctx.beginPath();ctx.moveTo(10,y(0));ctx.lineTo(W-10,y(0));ctx.stroke();
+  ctx.strokeStyle=eq[eq.length-1]>=0?(dark?"#4ade80":"#1e8449"):(dark?"#ff7b6e":"#c0392b");
+  ctx.lineWidth=2;ctx.beginPath();
+  ctx.moveTo(x(0),y(0));
+  for(let i=0;i<eq.length;i++)ctx.lineTo(x(i),y(eq[i]));
+  ctx.stroke();ctx.lineWidth=1;
+  ctx.fillStyle=dark?"#8fa0b3":"#5d6d7e";
+  ctx.fillText(fn(eq[eq.length-1],1)+"R",W-44,y(eq[eq.length-1])-6);
+}
+
+function exportJSON(){
+  const blob=new Blob([JSON.stringify({app:"fxa",version:3,exported:new Date().toISOString(),journal:S.journal},null,1)],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="fx-journal-"+todayUTC()+".json";
+  document.body.appendChild(a);a.click();a.remove();
+  toast("Journal exported. Save the file somewhere safe (Files app).");
+}
+function exportCSV(){
+  const rows=[["date","symbol","direction","style","status","entry","sl","tp","exit","risk_pct","R","feeling","reason"]];
+  for(const j of S.journal){
+    rows.push([j.date||"",j.sym||"",j.dir||"",j.style||"",j.status||"",j.entry??"",j.sl??"",j.tp??"",j.exit??"",j.riskPct??"",tradeR(j)??"",(j.feel||"").replace(/"/g,'""'),(j.reason||"").replace(/"/g,'""')].map(v=>'"'+v+'"'));
+  }
+  const blob=new Blob([rows.map(r=>r.join(",")).join("\n")],{type:"text/csv"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="fx-journal-"+todayUTC()+".csv";
+  document.body.appendChild(a);a.click();a.remove();
+  toast("CSV exported — opens in Excel / Google Sheets.");
+}
+function importJSON(file){
+  const reader=new FileReader();
+  reader.onload=()=>{
+    try{
+      const o=JSON.parse(reader.result);
+      const arr=Array.isArray(o)?o:o.journal;
+      if(!Array.isArray(arr))throw new Error("not a journal file");
+      let added=0;
+      for(const j of arr){
+        if(j&&j.sym&&j.dir){j.id=j.id||(Date.now()+Math.floor(Math.random()*1e6));S.journal.push(j);added++;}
+      }
+      save();renderJournal();
+      toast("Imported "+added+" journal entries.");
+    }catch(e){toast("Import failed: "+e.message);}
+  };
+  reader.readAsText(file);
+}
+
+function renderSettings(){
+  $("s-mode").value=S.mode;
+  $("s-key").value=S.key;
+  $("s-acct").value=S.acctSize;
+  $("s-risk").value=S.riskPct;
+  $("s-news").checked=S.newsPause;
+  $("s-theme").value=S.theme;
+  $("s-fontsize").value=String(S.fontSize||16);
+  $("s-sound").checked=S.soundOn;
+  $("s-vibrate").checked=S.vibrateOn;
+  const ccy=$("s-ccy");
+  if(!ccy.options.length)for(const c of ACCT_CCYS)ccy.appendChild(new Option(c,c));
+  ccy.value=S.acctCcy;
+  renderAlertRules();
+}
+function bindSettings(){
+  $("s-mode").onchange=e=>{
+    if(e.target.value==="live"&&!S.key){
+      toast("Add your Twelve Data API key first, then switch to LIVE.");
+      e.target.value="demo";return;
+    }
+    S.mode=e.target.value;save();applyModeBadge();renderHome();
+  };
+  $("s-key").onchange=e=>{S.key=e.target.value.trim();save();toast("Key saved in this browser only.");};
+  $("s-acct").onchange=e=>{S.acctSize=Number(e.target.value)||0;save();};
+  $("s-ccy").onchange=e=>{S.acctCcy=e.target.value;save();};
+  $("s-risk").onchange=e=>{
+    let v=Number(e.target.value)||0.5;
+    if(v>1){v=1;e.target.value=1;toast("Hard cap: risk cannot exceed 1% per trade.");}
+    S.riskPct=v;save();
+  };
+  $("s-news").onchange=e=>{S.newsPause=e.target.checked;save();toast(S.newsPause?"News pause ON — signals paused.":"News pause OFF.");renderHome();};
+  $("s-theme").onchange=e=>{S.theme=e.target.value;save();applyTheme();};
+  $("s-fontsize").onchange=e=>{S.fontSize=Number(e.target.value);save();applyFontSize();};
+  $("s-sound").onchange=e=>{S.soundOn=e.target.checked;save();};
+  $("s-vibrate").onchange=e=>{S.vibrateOn=e.target.checked;save();};
+  $("btn-clear").onclick=()=>{
+    if(confirm("Delete ALL saved data (key, settings, journal, alerts, cache) from this browser?")){
+      localStorage.clear();
+      location.reload();
+    }
+  };
+  $("btn-test-alert").onclick=()=>{fireAlert("Test alert — sound and vibration check.");toast("If you heard a beep, sound is unlocked on this iPhone.");};
+  $("btn-ar-add").onclick=()=>{
+    const sym=$("ar-sym").value,tf=$("ar-tf").value,score=Math.max(0,Math.min(100,Number($("ar-score").value)||80));
+    S.alertRules.push({sym:sym,tf:tf,score:score});
+    save();renderAlertRules();toast("Alert rule added: "+sym+" "+tf+" ≥ "+score);
+  };
+}
+function renderAlertRules(){
+  const box=$("alert-rules-list");box.innerHTML="";
+  if(!S.alertRules.length){box.innerHTML='<div class="muted small">No rules yet. Example: alert me when USD/INR 1h score reaches 80.</div>';return;}
+  S.alertRules.forEach((r,i)=>{
+    const row=el("div","ar-item");
+    row.innerHTML='<span style="flex:1">'+esc(r.sym)+" · "+esc(r.tf)+" · score ≥ "+r.score+"</span>";
+    const del=el("button","ar-del","✕");
+    del.onclick=()=>{S.alertRules.splice(i,1);save();renderAlertRules();};
+    row.appendChild(del);box.appendChild(row);
+  });
+}
+function checkAlertRules(sym,tf,res,dec){
+  for(const r of S.alertRules){
+    if(r.sym===sym&&r.tf===tf&&res.score>=r.score&&(dec.signal==="BUY"||dec.signal==="SELL"||dec.signal==="WAIT")){
+      const k="ar|"+sym+"|"+tf+"|"+dec.signal;
+      const lastFired=S.lastSignals[k+"_t"]||0;
+      if(Date.now()-lastFired>30*60000){
+        S.lastSignals[k+"_t"]=Date.now();save();
+        fireAlert("🎯 "+sym+" "+tf+": "+dec.signal+" with score "+res.score+" (your rule: ≥"+r.score+")");
+      }
+    }
+  }
+}
+
+function showGloss(term){
+  const def=GLOSSARY[term];
+  if(!def)return;
+  $("gp-content").innerHTML="<b>"+esc(term)+"</b><br><br>"+esc(def);
+  $("gloss-pop").style.display="block";
+}
+function bindGlossary(){
+  $("gp-close").onclick=()=>{$("gloss-pop").style.display="none";};
+  document.addEventListener("click",e=>{
+    if(e.target.classList&&e.target.classList.contains("gloss"))showGloss(e.target.dataset.term||e.target.textContent);
+  });
+}
+
+const TOUR=[
+  {h:"Welcome 👋",p:"This is a decision-support tool for learning and practice. It analyses forex markets with standard indicators and shows rule-based scores. It does NOT predict the future and NEVER places trades."},
+  {h:"DEMO mode",p:"Right now you're seeing generated sample data — clearly labelled DEMO on every screen. Add a free Twelve Data key in Settings to switch to real prices. Nothing here is financial advice."},
+  {h:"NO_TRADE is normal",p:"Most of the time the correct answer is NO_TRADE. This tool is designed to say 'no' a lot — a few strong setups beat many weak ones. If you see NO_TRADE, the tool is working, not broken."},
+  {h:"Your India rules 🇮🇳",p:"Pairs marked 🟢 are tradeable as futures on NSE/BSE through SEBI-registered brokers. Pairs marked 🟡 are study-only for Indian residents. Spot prices can differ from the futures you'd actually trade. Check current RBI/SEBI rules."},
+  {h:"Protect yourself",p:"This app enforces: max 1% risk per trade, a checklist before any plan unlocks, warnings after 3 trades/day, and a tilt lock after 4 straight losses. Your journal is the real teacher — log every practice trade and review your analytics weekly."}
+];
+let _tourIdx=0;
+function showTour(){
+  _tourIdx=0;
+  $("tour-overlay").style.display="flex";
+  renderTourCard();
+}
+function renderTourCard(){
+  const t=TOUR[_tourIdx];
+  const card=$("tour-card");
+  card.innerHTML="<h2>"+t.h+"</h2><p>"+t.p+"</p>"
+    +'<div class="tour-dots">'+TOUR.map((_,i)=>'<span class="dot'+(i===_tourIdx?" on":"")+'"></span>').join("")+"</div>"
+    +'<button class="btn" id="tour-next">'+(_tourIdx<TOUR.length-1?"Next →":"Got it — start")+"</button>"
+    +(_tourIdx<TOUR.length-1?'<button class="btn secondary" id="tour-skip">Skip tour</button>':"");
+  $("tour-next").onclick=()=>{
+    if(_tourIdx<TOUR.length-1){_tourIdx++;renderTourCard();}
+    else endTour();
+  };
+  const skip=$("tour-skip");if(skip)skip.onclick=endTour;
+}
+function endTour(){
+  S.tourDone=true;save();
+  $("tour-overlay").style.display="none";
+}
+
+function applyTheme(){
+  let t=S.theme;
+  if(t==="auto")t=(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches)?"dark":"light";
+  document.documentElement.setAttribute("data-theme",t);
+}
+function applyFontSize(){
+  document.documentElement.style.setProperty("--fs",(S.fontSize||16)+"px");
+}
+function applyModeBadge(){
+  const b=$("mode-badge");
+  if(S.mode==="demo"){b.className="badge demo";b.textContent="DEMO";}
+  else{b.className="badge live";b.textContent="LIVE DATA";}
+  for(const id of ["home-demo","mk-demo","d-demo"]){
+    const e=$(id);if(e)e.style.display=S.mode==="demo"?"block":"none";
+  }
+}
+
+function showScreen(id){
+  document.querySelectorAll("section.screen").forEach(s=>s.classList.remove("active"));
+  $(id).classList.add("active");
+  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active",b.dataset.nav===id));
+  window.scrollTo(0,0);
+  if(id==="scr-home")renderHome();
+  if(id==="scr-markets")renderMarkets();
+  if(id==="scr-details")renderDetails();
+  if(id==="scr-journal")renderJournal();
+  if(id==="scr-settings")renderSettings();
+}
+
+function syncHomeSelectors(){$("sel-sym").value=S.selSym;$("sel-tf").value=S.selTf;}
+function syncDetailSelectors(){$("d-sym").value=S.selSym;$("d-tf").value=S.selTf;}
+function buildSelectors(){
+  for(const id of ["sel-sym","d-sym","j-sym","ar-sym"]){
+    const s=$(id);s.innerHTML="";
+    for(const sym of SYM_LIST)s.appendChild(new Option(sym,sym));
+  }
+  for(const id of ["sel-tf","d-tf","ar-tf"]){
+    const s=$(id);s.innerHTML="";
+    for(const tf of TF_LIST)s.appendChild(new Option(tf,tf));
+  }
+  const ccy=$("c-ccy");ccy.innerHTML="";
+  for(const c of ACCT_CCYS)ccy.appendChild(new Option(c,c));
+  $("sel-sym").onchange=e=>{S.selSym=e.target.value;save();renderHome();};
+  $("sel-tf").onchange=e=>{S.selTf=e.target.value;save();renderHome();};
+  $("d-sym").onchange=e=>{S.selSym=e.target.value;save();renderDetails(true);};
+  $("d-tf").onchange=e=>{S.selTf=e.target.value;save();renderDetails(true);};
+  syncHomeSelectors();syncDetailSelectors();
+}
+
+function bindCalc(){
+  $("c-acct").value=S.acctSize||100000;
+  $("c-ccy").value=S.acctCcy||"INR";
+  $("c-risk").value=S.riskPct||0.5;
+  $("btn-calc").onclick=()=>{
+    const sym=S.selSym;
+    const r=calcPosition(sym,Number($("c-acct").value),$("c-ccy").value,Number($("c-risk").value),Number($("c-entry").value),Number($("c-sl").value),Number($("c-conv").value));
+    const out=$("c-out");
+    if(!r.ok){out.innerHTML='<div class="warnbox">'+r.msgs.map(esc).join("<br>")+"</div>";return;}
+    out.innerHTML='<div class="kv"><span>Account risk ('+fn(r.riskPctUsed,2)+'%)</span><b>'+fn(r.riskAmt,0)+" "+esc($("c-ccy").value)+"</b></div>"
+      +'<div class="kv"><span>Stop distance</span><b>'+fn(r.slPips,1)+" pips</b></div>"
+      +'<div class="kv"><span>Pip value per lot</span><b>'+fn(r.pipValPerLot,2)+" "+esc($("c-ccy").value)+"</b></div>"
+      +'<div class="kv"><span>Exact size</span><b>'+fn(r.lots,3)+" standard lots</b></div>"
+      +'<div class="kv"><span>Suggested (rounded down)</span><b>'+fn(r.suggested,2)+" lots ("+fn(r.suggested*100,0)+" micro)</b></div>"
+      +(r.msgs.length?'<div class="warnbox mt8">'+r.msgs.map(esc).join("<br>")+"</div>":"")
+      +'<div class="muted small mt8">Estimate only. Verify contract size and margin with your broker before any real order.</div>';
+  };
+}
+
+function bindMisc(){
+  document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>showScreen(b.dataset.nav));
+  $("btn-refresh").onclick=()=>renderHome(true);
+  $("btn-goto-details").onclick=()=>{syncDetailSelectors();showScreen("scr-details");};
+  $("btn-scan").onclick=scanAll;
+  $("btn-matrix").onclick=loadMatrix;
+  $("btn-theme").onclick=()=>{
+    S.theme=S.theme==="dark"?"light":"dark";save();applyTheme();
+    if($("scr-details").classList.contains("active"))renderDetails();
+  };
+  $("btn-font-minus").onclick=()=>{S.fontSize=Math.max(13,(S.fontSize||16)-1);save();applyFontSize();};
+  $("btn-font-plus").onclick=()=>{S.fontSize=Math.min(20,(S.fontSize||16)+1);save();applyFontSize();};
+  document.querySelectorAll(".chk-item").forEach(b=>b.onchange=()=>{
+    const planCard=$("d-plan-card");
+    if(_lastHomeRes&&_lastHomeRes.res&&_lastHomeRes.res.sym===S.selSym){
+      const plan=buildPlan(_lastHomeRes.res,_lastHomeRes.dec);
+      if(plan&&!plan.rejected)updateChecklist(plan,_lastHomeRes.res,_lastHomeRes.dec,planCard);
+    }
+  });
+  $("btn-tilt-unlock").onclick=()=>{
+    const txt=$("tilt-reason").value.trim();
+    if(txt.length<20){toast("Write at least 20 characters — this is for you, not the app.");return;}
+    S.tiltLockUntil=Date.now()+2*3600000;save();
+    toast("Unlocked for 2 hours. Trade small, or consider stopping for today.");
+    renderDetails();
+  };
+  $("btn-j-add").onclick=()=>{
+    const sym=$("j-sym").value,dir=$("j-dir").value;
+    const entry=Number($("j-entry").value),sl=Number($("j-sl").value);
+    if(!sym||!dir||!entry||!sl||entry===sl){toast("Fill at least market, direction, entry and stop loss.");return;}
+    S.journal.push({
+      id:Date.now(),date:todayUTC(),sym:sym,dir:dir,
+      style:$("j-style").value,status:$("j-status").value,
+      entry:entry,sl:sl,tp:Number($("j-tp").value)||null,
+      exit:Number($("j-exit").value)||null,
+      riskPct:Number($("j-riskpct").value)||0.5,
+      reason:$("j-reason").value.trim(),feel:$("j-feel").value.trim()
+    });
+    save();renderJournal();renderHomeWarnings();
+    toast("Trade logged.");
+    $("j-entry").value="";$("j-sl").value="";$("j-tp").value="";$("j-exit").value="";$("j-reason").value="";$("j-feel").value="";
+  };
+  $("btn-j-export").onclick=exportJSON;
+  $("btn-j-export-csv").onclick=exportCSV;
+  $("btn-j-import").onclick=()=>$("j-file").click();
+  $("j-file").onchange=e=>{if(e.target.files[0])importJSON(e.target.files[0]);e.target.value="";};
+}
+
+function startup(){
+  applyTheme();applyFontSize();applyModeBadge();
+  buildSelectors();bindSettings();bindCalc();bindMisc();bindGlossary();
+  renderIndiaNotice();renderAlerts();
+  if(window.matchMedia){
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{if(S.theme==="auto")applyTheme();});
+  }
+  if(!S.tourDone)showTour();
+  renderHome();
+  setInterval(()=>{if($("scr-home").classList.contains("active"))renderHome(false);},300000);
+}
+startup();
+</script>
+</body>
+</html>
