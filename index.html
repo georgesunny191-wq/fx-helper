@@ -872,3 +872,317 @@ function breakoutAnalysis(candles,struct,atrVal){
 }
 
 /* ==== END OF PART 2 ==== */
+  /* ================================================================
+   PART 3 of 6: LEVELS, PRICE ACTION, SCORING, SIGNAL DECISIONS
+   ================================================================ */
+
+/* ---- Round numbers (psychological levels) ---- */
+function roundStepsFor(price){
+  if(price>=1000)return 50;
+  if(price>=50)return 1;
+  if(price>=5)return 0.1;
+  return 0.01;
+}
+function roundNumberLevels(price){
+  const step=roundStepsFor(price);
+  let up=Math.ceil(price/step)*step, dn=Math.floor(price/step)*step;
+  if(Math.abs(up-price)<1e-9)up+=step;
+  if(Math.abs(dn-price)<1e-9)dn-=step;
+  return {up:up,dn:dn,step:step};
+}
+
+/* ---- Support / resistance from confirmed swings (clustered) ---- */
+function srLevels(struct,price,atrVal){
+  if(!atrVal||!isFinite(atrVal))return {support:null,resistance:null,all:[]};
+  const pts=[];
+  for(const s of struct.highs)pts.push(s.price);
+  for(const s of struct.lows)pts.push(s.price);
+  const tol=atrVal*0.5,clusters=[];
+  for(const p of pts){
+    let placed=false;
+    for(const c of clusters){
+      if(Math.abs(c.price-p.price)<=tol){c.sum+=p.price;c.n++;c.price=c.sum/c.n;placed=true;break;}
+    }
+    if(!placed)clusters.push({price:p,sum:p,n:1});
+  }
+  clusters.sort((a,b)=>b.n-a.n);
+  const below=clusters.filter(c=>c.price<price).sort((a,b)=>b.price-a.price);
+  const above=clusters.filter(c=>c.price>price).sort((a,b)=>a.price-b.price);
+  return {
+    support:below.length?{price:below[0].price,touches:below[0].n,distAtr:(price-below[0].price)/atrVal}:null,
+    resistance:above.length?{price:above[0].price,touches:above[0].n,distAtr:(above[0].price-price)/atrVal}:null,
+    all:clusters.slice(0,8)
+  };
+}
+
+/* ---- Previous day / week high & low (UTC boundaries) ---- */
+function dayKey(ms){const d=new Date(ms);return d.getUTCFullYear()*10000+(d.getUTCMonth()+1)*100+d.getUTCDate();}
+function weekKey(ms){const d=new Date(ms),day=(d.getUTCDay()+6)%7;return dayKey(ms-day*86400000);}
+function prevPeriodHLC(candles,mode){
+  if(candles.length<3)return null;
+  const keyFn=mode==="day"?dayKey:weekKey;
+  let curKey=null,g=null;const groups=[];
+  for(const c of candles){
+    const k=keyFn(c.t);
+    if(k!==curKey){if(g)groups.push(g);g={key:k,h:-Infinity,l:Infinity,c:c.c};curKey=k;}
+    if(c.h>g.h)g.h=c.h;if(c.l<g.l)g.l=c.l;g.c=c.c;
+  }
+  if(g)groups.push(g);
+  if(groups.length<2)return null;
+  return groups[groups.length-2];
+}
+function prevDayWeekLevels(candles,tf){
+  const w=prevPeriodHLC(candles,"week");
+  if(tf==="1d"){
+    const len=candles.length;
+    const pd=len>=2?{h:candles[len-2].h,l:candles[len-2].l,c:candles[len-2].c}:null;
+    return {pdH:pd?pd.h:null,pdL:pd?pd.l:null,pwH:w?w.h:null,pwL:w?w.l:null,pdC:pd?pd.c:null,pwC:w?w.c:null};
+  }
+  const d=prevPeriodHLC(candles,"day");
+  return {pdH:d?d.h:null,pdL:d?d.l:null,pwH:w?w.h:null,pwL:w?w.l:null,pdC:d?d.c:null,pwC:w?w.c:null};
+}
+
+/* ---- Classic pivot points ---- */
+function pivotPoints(candles,tf){
+  const src=tf==="1d"?prevPeriodHLC(candles,"week"):prevPeriodHLC(candles,"day");
+  if(!src)return null;
+  const p=(src.h+src.l+src.c)/3;
+  return {P:p,R1:2*p-src.l,S1:2*p-src.h,R2:p+(src.h-src.l),S2:p-(src.h-src.l),
+    basis:tf==="1d"?"previous week":"previous day"};
+}
+
+/* ---- Asia session range: today 00:00–08:00 UTC ---- */
+function asiaRange(candles,tf){
+  if(INTERVALS[tf].min>=1440)return null;
+  const now=new Date();
+  const dayStart=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate());
+  let h=-Infinity,l=Infinity,n=0;
+  for(const c of candles){
+    if(c.t<dayStart||c.t>=dayStart+8*3600000)continue;
+    if(c.h>h)h=c.h;if(c.l<l)l=c.l;n++;
+  }
+  if(n<3)return null;
+  return {h:h,l:l,n:n};
+}
+
+/* ---- Candle patterns on the last 3 CLOSED candles ---- */
+function candlePatterns(candles){
+  const out=[],n=candles.length;
+  if(n<3)return out;
+  const b=candles[n-2],c=candles[n-1];
+  const body=x=>Math.abs(x.c-x.o);
+  const range=x=>Math.max(x.h-x.l,1e-12);
+  const upWick=x=>x.h-Math.max(x.c,x.o);
+  const dnWick=x=>Math.min(x.c,x.o)-x.l;
+  if(body(c)/range(c)<0.1)
+    out.push({name:"Doji",dir:"neutral",desc:"Tiny body — indecision. Neither buyers nor sellers won this candle."});
+  if(dnWick(c)>2*body(c)&&dnWick(c)>0.5*range(c))
+    out.push({name:"Bullish rejection wick (hammer shape)",dir:"bullish",desc:"Long lower wick — price was pushed down and bought back up."});
+  if(upWick(c)>2*body(c)&&upWick(c)>0.5*range(c))
+    out.push({name:"Bearish rejection wick (shooting-star shape)",dir:"bearish",desc:"Long upper wick — price was pushed up and sold back down."});
+  if(c.c>c.o&&b.c<b.o&&c.c>=b.o&&c.o<=b.c&&body(c)>body(b))
+    out.push({name:"Bullish engulfing",dir:"bullish",desc:"Last candle's body fully covered the previous red candle."});
+  if(c.c<c.o&&b.c>b.o&&c.c<=b.o&&c.o>=b.c&&body(c)>body(b))
+    out.push({name:"Bearish engulfing",dir:"bearish",desc:"Last candle's body fully covered the previous green candle."});
+  if(c.h<=b.h&&c.l>=b.l)
+    out.push({name:"Inside bar",dir:"neutral",desc:"Last candle inside the previous range — compression. The break direction matters."});
+  if(c.h>=b.h&&c.l<=b.l&&(c.h>b.h||c.l<b.l))
+    out.push({name:"Outside bar",dir:c.c>b.h?"bullish":(c.c<b.l?"bearish":"neutral"),
+      desc:"Last candle covered the entire previous range — expansion."});
+  return out;
+}
+
+/* ---- Market state classification ---- */
+function classifyState(adxVal,atrPct,bo,emaAligned){
+  if(atrPct!=null&&atrPct>=99)return {state:"abnormal",note:"Volatility is in the extreme top 1% of recent history. Signals pause — spreads blow out and stops slip in these conditions."};
+  if(atrPct!=null&&atrPct>=95)return {state:"very volatile",note:"Volatility higher than 95% of recent history. If you trade at all, trade much smaller."};
+  if(bo&&bo.breakout)return {state:"breakout",note:"Price just closed beyond a confirmed swing level."};
+  if(atrPct!=null&&atrPct<=10)return {state:"quiet",note:"Volatility in the lowest 10% of recent history. Expect chop; the eventual breakout can be sharp."};
+  if(adxVal!=null&&adxVal>=25&&emaAligned)return {state:"strong trend",note:"ADX above 25 with aligned EMAs."};
+  if(adxVal!=null&&adxVal>=20)return {state:"weak trend",note:"ADX 20–25 — a trend is developing but not proven."};
+  return {state:"range",note:"ADX below 20 — no strong trend. Trend-following signals are unreliable here."};
+}
+
+/* ================================================================
+   SCORING ENGINE — 0 to 100, fully explainable
+   ================================================================ */
+function analyzeMarket(sym,tf,rawCandles,htf){
+  const res={ok:false,sym:sym,tf:tf,reasons:[],risks:[],scoreParts:[],conflict:false,dir:0,score:0};
+  const candles=completed(rawCandles?rawCandles.slice():[],tf);
+  if(!candles||candles.length<60){
+    res.reason="Not enough candle data (need 60+ completed candles, have "+(candles?candles.length:0)+").";
+    return res;
+  }
+  res.ok=true;res.candles=candles;
+  const closes=closesOf(candles);
+  const last=candles[candles.length-1],price=last.c;
+  res.last=last;res.price=price;
+  res.lastCandleTime=last.t;
+  res.stale=(Date.now()-last.t)>INTERVALS[tf].min*60000*2.5;
+
+  /* -- indicators -- */
+  const e20=emaSeries(closes,20),e50=emaSeries(closes,50),e200=emaSeries(closes,200);
+  const e20v=lastVal(e20),e50v=lastVal(e50),e200v=lastVal(e200);
+  const adxO=adxSeries(candles,14),adxV=lastVal(adxO.adx),pdiV=lastVal(adxO.pdi),ndiV=lastVal(adxO.ndi);
+  const macdO=macdSeries(closes),histV=lastVal(macdO.hist);
+  const rsiA=rsiSeries(closes,14),rsiV=lastVal(rsiA);
+  const stO=stochSeries(candles,14,3,3),kV=lastVal(stO.k),dV=lastVal(stO.d);
+  const kP=prevVal(stO.k),dP=prevVal(stO.d);
+  const atrA=atrSeries(candles,14),atrV=lastVal(atrA);
+  const bbO=bbSeries(closes,20,2);
+  res.bb={up:lastVal(bbO.up),mid:lastVal(bbO.mid),lo:lastVal(bbO.lo)};
+  res.inds={e20:e20v,e50:e50v,e200:e200v,adx:adxV,pdi:pdiV,ndi:ndiV,macdHist:histV,rsi:rsiV,stK:kV,stD:dV,atr:atrV};
+  res.atrPct=atrPercentile(atrA,100);
+
+  /* -- structure, breakouts, levels, patterns -- */
+  const struct=marketStructure(candles);res.struct=struct;
+  const bo=breakoutAnalysis(candles,struct,atrV);res.bo=bo;
+  const sr=srLevels(struct,price,atrV);res.sr=sr;
+  res.pdw=prevDayWeekLevels(candles,tf);
+  res.pivots=pivotPoints(candles,tf);
+  res.asia=asiaRange(candles,tf);
+  res.round=roundNumberLevels(price);
+  res.patterns=candlePatterns(candles);
+
+  /* -- directions -- */
+  let trendDir=0;
+  if(e20v!=null&&e50v!=null){
+    if(e20v>e50v&&(e200v==null||e50v>=e200v))trendDir=1;
+    else if(e20v<e50v&&(e200v==null||e50v<=e200v))trendDir=-1;
+    else if(price>e50v)trendDir=1;else if(price<e50v)trendDir=-1;
+  }
+  const structDir=struct.trend==="up"?1:(struct.trend==="down"?-1:0);
+  const macdDir=histV==null?0:(histV>0?1:-1);
+  let momDir=0;
+  if(rsiV!=null){if(rsiV>=55)momDir=1;else if(rsiV<=45)momDir=-1;}
+  res.simpleDir=trendDir===1?"▲":(trendDir===-1?"▼":"·");
+  res.dirNum=trendDir;
+
+  if(trendDir!==0&&structDir!==0&&trendDir!==structDir){
+    res.conflict=true;
+    res.risks.push("Trend indicators point "+(trendDir>0?"up":"down")+" but market structure points "+(structDir>0?"up":"down")+". Conflicting evidence = NO_TRADE.");
+  }
+  const htfDirs=(htf&&typeof htf==="object")?htf:{h4:null,d1:null};
+  const h4=htfDirs.h4,d1=htfDirs.d1;
+  if(h4&&trendDir!==0&&((h4==="up"?1:-1)!==trendDir)){
+    res.conflict=true;
+    res.risks.push("The 4h timeframe points "+h4.toUpperCase()+" while this timeframe points "+(trendDir>0?"UP":"DOWN")+". Conflicting evidence = NO_TRADE.");
+  }
+
+  const blend=trendDir*2+structDir*1.5+macdDir+momDir*0.5;
+  const dir=blend>0?1:(blend<0?-1:0);
+  res.dir=dir;
+
+  const emaAligned=(trendDir!==0);
+  const st=classifyState(adxV,res.atrPct,bo,emaAligned);
+  res.state=st.state;res.stateNote=st.note;
+
+  /* ================= SCORE ================= */
+  const P=res.scoreParts;
+  if(dir!==0){
+    let t=0;const tn=[];
+    if(e20v!=null&&e50v!=null&&((dir===1&&e20v>e50v)||(dir===-1&&e20v<e50v))){t+=10;tn.push("EMA20 "+(dir===1?">":"<")+" EMA50");}
+    if(e200v!=null&&((dir===1&&price>e200v)||(dir===-1&&price<e200v))){t+=8;tn.push("price on "+(dir===1?"bullish":"bearish")+" side of EMA200");}
+    else if(e200v==null){t+=4;tn.push("EMA200 unavailable — half credit");}
+    if(adxV!=null){if(adxV>=25){t+=8;tn.push("ADX "+fn(adxV,0)+" = strong trend");}else if(adxV>=20){t+=5;tn.push("ADX "+fn(adxV,0)+" = developing");}else tn.push("ADX "+fn(adxV,0)+" = weak");}
+    if(macdDir===dir){t+=4;tn.push("MACD histogram agrees");}
+    P.push({label:"Trend (EMA/ADX/MACD)",pts:t,max:30,note:tn.join("; ")||"no trend support"});
+
+    let s=0;const sn=[];
+    if(structDir===dir){s+=10;sn.push("structure trending "+(dir===1?"up (HH/HL)":"down (LH/LL)"));}
+    if(bo.breakout&&((bo.breakout.dir==="up")===(dir===1))){s+=5;sn.push("fresh breakout in this direction");}
+    if(bo.retest&&((bo.retest.dir==="up")===(dir===1))){s+=5;sn.push("breakout retest held");}
+    if(struct.choch&&((struct.choch.dir==="up")!==(dir===1)))sn.push("warning: recent change of character against this direction");
+    P.push({label:"Market structure",pts:s,max:20,note:sn.join("; ")||"no structure support"});
+
+    let m=0;const mn=[];
+    if(rsiV!=null){
+      if(dir===1){
+        if(rsiV>=50&&rsiV<=68){m+=8;mn.push("RSI "+fn(rsiV,0)+" in the healthy bullish zone");}
+        else if(rsiV>72){m+=2;mn.push("RSI "+fn(rsiV,0)+" overbought — late to chase");}
+        else if(rsiV>=45){m+=4;mn.push("RSI "+fn(rsiV,0)+" neutral");}
+      }else{
+        if(rsiV<=50&&rsiV>=32){m+=8;mn.push("RSI "+fn(rsiV,0)+" in the healthy bearish zone");}
+        else if(rsiV<28){m+=2;mn.push("RSI "+fn(rsiV,0)+" oversold — late to chase");}
+        else if(rsiV<=55){m+=4;mn.push("RSI "+fn(rsiV,0)+" neutral");}
+      }
+    }
+    if(kV!=null&&dV!=null&&kP!=null&&dP!=null){
+      const crossed=dir===1?(kP<=dP&&kV>dV):(kP>=dP&&kV<dV);
+      if(crossed){m+=4;mn.push("stochastic just crossed "+(dir===1?"up":"down"));}
+      else if((dir===1&&kV>dV)||(dir===-1&&kV<dV)){m+=2;mn.push("stochastic aligned");}
+    }
+    const bullPat=res.patterns.filter(p=>p.dir===(dir===1?"bullish":"bearish")).length;
+    if(bullPat>0){m+=3;mn.push(bullPat+" candle pattern(s) agree");}
+    P.push({label:"Momentum (RSI/Stoch/candles)",pts:Math.min(m,15),max:15,note:mn.join("; ")||"no momentum support"});
+
+    let l=0;const ln=[];
+    const opp=dir===1?sr.resistance:sr.support;
+    if(opp){
+      if(opp.distAtr>=1.5){l+=6;ln.push(fn(opp.distAtr,1)+" ATR of room to the next opposing level");}
+      else if(opp.distAtr>=0.8){l+=3;ln.push("limited room ("+fn(opp.distAtr,1)+" ATR) to the next opposing level");}
+      else ln.push("price is right at an opposing level — no room");
+    }else ln.push("no clear opposing level mapped");
+    const near=dir===1?sr.support:sr.resistance;
+    if(near&&near.distAtr<=0.5){l+=4;ln.push("price is near a "+(dir===1?"support":"resistance")+" zone ("+near.touches+" touches)");}
+    P.push({label:"Levels & room to move",pts:l,max:10,note:ln.join("; ")});
+
+    let h=0;const hn=[];
+    if(h4){if((h4==="up")!==(dir===-1)){h+=8;hn.push("4h agrees ("+h4.toUpperCase()+")");}}
+    else hn.push("4h data not loaded");
+    if(d1){if((d1==="up")!==(dir===-1)){h+=7;hn.push("daily agrees ("+d1.toUpperCase()+")");}}
+    else hn.push("daily data not loaded");
+    if(d1&&trendDir!==0&&((d1==="up"?1:-1)!==trendDir)){h=Math.max(0,h-7);hn.push("daily disagrees — points removed");}
+    P.push({label:"Higher timeframe (4h+1d)",pts:h,max:15,note:hn.join("; ")});
+
+    let q=0;const qn=[];
+    if(candles.length>=260){q+=4;qn.push(candles.length+" candles");}
+    else if(candles.length>=120){q+=2;qn.push(candles.length+" candles (moderate)");}
+    else qn.push(candles.length+" candles (thin)");
+    if(!res.stale){q+=3;qn.push("data fresh");}else qn.push("data looks STALE");
+    if(res.atrPct!=null&&res.atrPct>=15&&res.atrPct<=90){q+=3;qn.push("volatility normal ("+res.atrPct+"th percentile)");}
+    else if(res.atrPct!=null)qn.push("volatility unusual ("+res.atrPct+"th percentile)");
+    P.push({label:"Data quality & volatility",pts:q,max:10,note:qn.join("; ")});
+  }
+  res.score=P.reduce((a,p)=>a+p.pts,0);
+  return res;
+}
+
+/* ================================================================
+   SIGNAL DECISION
+   ================================================================ */
+function decideSignal(res){
+  const out={signal:"NO_TRADE",dir:res.dir,reasons:[],waitNote:null};
+  if(!res.ok){out.signal="DATA_UNAVAILABLE";out.reasons.push(res.reason||"Data unavailable.");return out;}
+  if(S.newsPause){out.signal="FORECAST_PAUSED";out.reasons.push("News pause is switched ON in Settings.");return out;}
+  if(isWeekend()){out.signal="FORECAST_PAUSED";out.reasons.push("Weekend — the forex market is closed (or closing). No new signals.");return out;}
+  if(res.state==="abnormal"||(res.atrPct!=null&&res.atrPct>=98)){
+    out.signal="FORECAST_PAUSED";out.reasons.push("Volatility is abnormal (ATR percentile "+(res.atrPct==null?"?":res.atrPct)+"). Signals paused for protection.");return out;}
+  if(res.conflict){out.signal="NO_TRADE";out.reasons.push("Conflicting evidence between timeframes/indicators. Standing aside is the correct decision.");return out;}
+  if(res.dir===0){out.signal="NO_TRADE";out.reasons.push("No clear directional evidence. The market is not offering a readable setup.");return out;}
+  if(res.score<80){
+    out.signal="NO_TRADE";
+    out.reasons.push("Setup score "+res.score+"/100 is below the 80 threshold. A few strong setups beat many weak ones.");
+    return out;
+  }
+  const dir=res.dir,price=res.price,e20=res.inds.e20,atr=res.inds.atr;
+  if(e20!=null&&atr!=null&&atr>0){
+    const ext=Math.abs(price-e20)/atr;
+    if(ext>1){
+      out.signal="WAIT";
+      out.waitNote="Direction and score qualify, but price is "+fn(ext,1)+" ATR away from EMA20 — extended. Waiting for a pullback toward "+fp(res.sym,e20)+" before any entry.";
+      return out;
+    }
+  }
+  const opp=dir===1?res.sr.resistance:res.sr.support;
+  if(opp&&opp.distAtr<0.4){
+    out.signal="WAIT";
+    out.waitNote="Price is directly at an opposing level ("+fp(res.sym,opp.price)+"). Waiting for a clean break or a pullback.";
+    return out;
+  }
+  out.signal=dir===1?"BUY":"SELL";
+  out.reasons.push("Score "+res.score+"/100 meets the threshold with aligned evidence.");
+  return out;
+}
+
+/* ==== END OF PART 3 ==== */
