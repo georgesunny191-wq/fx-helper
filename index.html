@@ -1186,3 +1186,160 @@ function decideSignal(res){
 }
 
 /* ==== END OF PART 3 ==== */
+  /* ================================================================
+   PART 4 of 6: TRADE PLANS, SCENARIOS, CALCULATOR, JOURNAL MATH
+   ================================================================ */
+
+function buildPlan(res,dec){
+  if(dec.signal!=="BUY"&&dec.signal!=="SELL")return null;
+  const sym=res.sym,dir=dec.dir,price=res.price;
+  const atr=res.inds.atr,cfg=SYMBOLS[sym];
+  if(!atr||!isFinite(atr)||atr<=0)return null;
+  const plan={dir:dir,notes:[],cancel:[]};
+  const e20=res.inds.e20;
+
+  const mid=(e20!=null&&Math.abs(price-e20)<atr)?(price+e20)/2:price;
+  const ezHalf=atr*0.3;
+  plan.entryZone={low:mid-ezHalf,high:mid+ezHalf};
+  plan.entry=mid;
+
+  let sl=null,slNote="";
+  if(dir===1){
+    const structSL=res.struct.lastSwingL?res.struct.lastSwingL.price-atr*0.3:null;
+    const altSL=plan.entryZone.low-1.2*atr;
+    if(structSL!=null&&structSL<plan.entryZone.low&&structSL>plan.entryZone.low-2.5*atr){
+      sl=structSL;slNote="Below the last confirmed swing low ("+fp(sym,res.struct.lastSwingL.price)+") with a 0.3 ATR buffer — if price trades there, the bullish structure is broken.";
+    }else{
+      sl=altSL;slNote="1.2 ATR below the entry zone (no usable swing low nearby).";
+    }
+  }else{
+    const structSL=res.struct.lastSwingH?res.struct.lastSwingH.price+atr*0.3:null;
+    const altSL=plan.entryZone.high+1.2*atr;
+    if(structSL!=null&&structSL>plan.entryZone.high&&structSL<plan.entryZone.high+2.5*atr){
+      sl=structSL;slNote="Above the last confirmed swing high ("+fp(sym,res.struct.lastSwingH.price)+") with a 0.3 ATR buffer — if price trades there, the bearish structure is broken.";
+    }else{
+      sl=altSL;slNote="1.2 ATR above the entry zone (no usable swing high nearby).";
+    }
+  }
+  plan.sl=sl;plan.slNote=slNote;
+
+  const risk=Math.abs(plan.entry-sl);
+  const opp=dir===1?res.sr.resistance:res.sr.support;
+  let tp1,tp2,tpNote1="",tpNote2="";
+  if(dir===1){
+    tp1=(opp&&opp.price>plan.entry+risk*0.8)?opp.price-atr*0.1:plan.entry+1.5*risk;
+    tp2=plan.entry+2.5*risk;
+    tpNote1=(opp&&opp.price>plan.entry+risk*0.8)?"Just before the next resistance cluster.":"Fixed 1.5R target (no clean level ahead).";
+    tpNote2="Stretch target at 2.5R, only if momentum stays strong.";
+  }else{
+    tp1=(opp&&opp.price<plan.entry-risk*0.8)?opp.price+atr*0.1:plan.entry-1.5*risk;
+    tp2=plan.entry-2.5*risk;
+    tpNote1=(opp&&opp.price<plan.entry-risk*0.8)?"Just before the next support cluster.":"Fixed 1.5R target (no clean level ahead).";
+    tpNote2="Stretch target at 2.5R, only if momentum stays strong.";
+  }
+  plan.tp1=tp1;plan.tp2=tp2;plan.tpNote1=tpNote1;plan.tpNote2=tpNote2;
+
+  const spread=cfg.spread;
+  const grossReward=Math.abs(tp1-plan.entry);
+  const netReward=Math.max(grossReward-spread,0);
+  const netRisk=risk+spread;
+  plan.spread=spread;
+  plan.rr=netRisk>0?netReward/netRisk:0;
+  plan.rrNote="Reward measured after subtracting the estimated spread ("+fp(sym,spread)+") from the target, and adding it to the risk.";
+
+  if(plan.rr<1.5){
+    plan.rejected=true;
+    plan.rejectReason="Risk/reward after spread is "+fn(plan.rr,2)+" — below the 1.5 minimum. No trade is the correct decision here.";
+    return plan;
+  }
+
+  const validBars={"5m":12,"15m":8,"30m":6,"1h":6,"4h":5,"1d":3}[res.tf]||6;
+  const validMs=validBars*INTERVALS[res.tf].min*60000;
+  plan.validUntil=res.lastCandleTime+validMs;
+  plan.validBars=validBars;
+
+  plan.cancel=[
+    (dir===1?"A candle CLOSES below "+fp(sym,sl)+" (idea invalidated)":"A candle CLOSES above "+fp(sym,sl)+" (idea invalidated)"),
+    "The setup is still unfilled after "+validBars+" candles ("+res.tf+") — it expires automatically",
+    "High-impact news is released for "+sym.replace("/","")+" currencies",
+    "Volatility jumps into the abnormal zone (ATR percentile ≥ 98)",
+    "The higher timeframe (4h or daily) flips direction against this trade"
+  ];
+  if(structSLInvalidationNote(res,dir))plan.cancel.push(structSLInvalidationNote(res,dir));
+  plan.cancel.push("Never move the stop further away. If the stop is hit, the idea was wrong — that is normal and acceptable.");
+  return plan;
+}
+function structSLInvalidationNote(res,dir){
+  if(dir===1&&res.struct.lastSwingL)return "A new lower low forms below "+fp(res.sym,res.struct.lastSwingL.price)+" (structure breaks before entry)";
+  if(dir===-1&&res.struct.lastSwingH)return "A new higher high forms above "+fp(res.sym,res.struct.lastSwingH.price)+" (structure breaks before entry)";
+  return null;
+}
+
+function buildWhy(res,dec){
+  const why=[],risk=[];
+  const dirName=dec.dir===1?"bullish":"bearish";
+  for(const p of res.scoreParts){if(p.pts>0)why.push(p.label+": "+p.note);}
+  for(const pat of res.patterns){if(pat.dir==="bullish"&&dec.dir===1)why.push("Candle pattern: "+pat.name+" — "+pat.desc);if(pat.dir==="bearish"&&dec.dir===-1)why.push("Candle pattern: "+pat.name+" — "+pat.desc);}
+  risk.push("This is a rule-based score, not a prediction. It can and will be wrong sometimes — that is what the stop loss is for.");
+  risk.push("All "+dirName+" evidence comes from the same recent price history. Indicators that agree are often measuring the same thing — agreement is not independent proof.");
+  if(res.state==="range")risk.push("Market state is RANGE — trend-following ideas fail more often in ranges.");
+  if(res.state==="very volatile")risk.push("Volatility is very high — slippage and spread widening are likely. Reduce size.");
+  if(res.bo.falseBreakout)risk.push("A possible false breakout was detected nearby — trapped traders can cause sharp reversals.");
+  if(res.stale)risk.push("Data may be stale. Verify on your broker's chart before acting.");
+  risk.push("News for "+res.sym.replace("/","")+" currencies can override any technical picture. Check the calendar.");
+  return {why:why,risks:risk};
+}
+
+function buildScenarios(res){
+  const sym=res.sym,price=res.price,atr=res.inds.atr;
+  const sup=res.sr.support,res_=res.sr.resistance,rn=res.round;
+  const tf=res.tf;
+  const up=[],side=[],down=[];
+  const upTrig=res_?"a "+tf+" candle CLOSES above "+fp(sym,res_.price):"price breaks the recent swing high";
+  const dnTrig=sup?"a "+tf+" candle CLOSES below "+fp(sym,sup.price):"price breaks the recent swing low";
+  const upTarget=rn?fp(sym,rn.up):"the next round number";
+  const dnTarget=rn?fp(sym,rn.dn):"the next round number";
+
+  up.push("If "+upTrig+", the bullish scenario activates — the level that capped price becomes the reference.");
+  up.push("Then watch "+upTarget+(res.pdw&&res.pdw.pdH?" and the previous day high "+fp(sym,res.pdw.pdH):"")+" as areas where sellers may appear.");
+  up.push("What strengthens it: rising volume of evidence — ADX climbing above 25, pullbacks holding above the broken level.");
+  up.push("What kills it: price closes back below the breakout level (false breakout).");
+
+  side.push("If price stays between "+(sup?fp(sym,sup.price):"support")+" and "+(res_?fp(sym,res_.price):"resistance")+", the sideways scenario is in play.");
+  side.push("In ranges, trend signals are unreliable — the edge is usually buying support / selling resistance, or simply doing nothing.");
+  side.push("What strengthens it: ADX falling below 20, repeated rejections at both edges.");
+  side.push("What kills it: a strong close outside either boundary — that converts to the up or down scenario.");
+
+  down.push("If "+dnTrig+", the bearish scenario activates — the level that held price becomes the reference.");
+  down.push("Then watch "+dnTarget+(res.pdw&&res.pdw.pdL?" and the previous day low "+fp(sym,res.pdw.pdL):"")+" as areas where buyers may appear.");
+  down.push("What strengthens it: ADX climbing above 25 with -DI leading, failed retests of the broken level from below.");
+  down.push("What kills it: price closes back above the breakdown level (bear trap).");
+
+  return {up:up,side:side,down:down,atr:atr};
+}
+
+function calcPosition(sym,acct,acctCcy,riskPct,entry,sl,conv){
+  const cfg=SYMBOLS[sym];
+  const out={ok:false,msgs:[]};
+  riskPct=Number(riskPct);
+  if(!acct||acct<=0){out.msgs.push("Enter your account size.");return out;}
+  if(!riskPct||riskPct<=0){out.msgs.push("Enter a risk %.");return out;}
+  if(riskPct>1){riskPct=1;out.capped=true;out.msgs.push("⚠️ Risk capped at the 1% hard maximum. This cap cannot be overridden — it exists to protect you.");}
+  if(!entry||!sl||entry===sl){out.msgs.push("Entry and stop loss must be different prices.");return out;}
+  conv=Number(conv);
+  if(cfg.quote!==acctCcy&&(!conv||conv<=0)){
+    out.msgs.push("This pair's profit/loss is in "+cfg.quote+" but your account is "+acctCcy+". Enter the conversion rate (1 "+cfg.quote+" = ? "+acctCcy+"). You can get it from your broker or a converter.");
+    return out;
+  }
+  if(cfg.quote===acctCcy)conv=1;
+  const slDistPips=Math.abs(entry-sl)/cfg.pip;
+  const riskAmt=acct*riskPct/100;
+  const pipValPerLot=cfg.pip*cfg.lot*conv;
+  const lots=riskAmt/(slDistPips*pipValPerLot);
+  const mini=lots*10,micro=lots*100;
+  const nearestMicro=Math.floor(micro)/100;
+  out.ok=true;
+  out.riskAmt=riskAmt;out.slPips=slDistPips;out.pipValPerLot=pipValPerLot;
+  out.lots=lots;out.mini=mini;out.micro=micro;out.suggested=nearestMicro;
+  out.riskPctUsed=riskPct;out.conv=conv;
+  if(slDistPips<2)out.msgs.push("⚠️ 
