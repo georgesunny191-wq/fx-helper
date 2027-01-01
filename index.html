@@ -1413,3 +1413,495 @@ function journalWarnings(){
 }
 
 /* ==== END OF PART 4 ==== */
+/* ================================================================
+   PART 5 of 6: DATA LAYER + CHART + SCREEN RENDERING
+   ================================================================ */
+
+const CACHE_PREFIX="fxa_c_";
+function cacheKey(sym,tf){return CACHE_PREFIX+sym+"_"+tf;}
+function readCache(sym,tf,maxAgeMs){
+  try{
+    const raw=localStorage.getItem(cacheKey(sym,tf));
+    if(!raw)return null;
+    const o=JSON.parse(raw);
+    if(!o.candles||!o.candles.length)return null;
+    if(maxAgeMs&&Date.now()-o.savedAt>maxAgeMs)return null;
+    return o;
+  }catch(e){return null;}
+}
+function writeCache(sym,tf,candles){
+  try{
+    localStorage.setItem(cacheKey(sym,tf),JSON.stringify({savedAt:Date.now(),candles:candles.slice(-600)}));
+  }catch(e){}
+}
+function cacheMaxAge(tf){
+  return INTERVALS[tf].min*60000*2+30000;
+}
+function getData(sym,tf){
+  if(S.mode==="demo"){
+    const c=completed(demoCandles(sym,tf),tf);
+    return {candles:c,source:"DEMO (generated sample data — not real prices)",demo:true};
+  }
+  const cached=readCache(sym,tf,cacheMaxAge(tf));
+  if(cached)return {candles:completed(cached.candles.slice(),tf),source:"Twelve Data (cached "+timeAgo(cached.savedAt)+")",demo:false,cached:true};
+  return null;
+}
+async function fetchLive(sym,tf){
+  if(!S.key)throw new Error("No API key saved. Add your Twelve Data key in Settings.");
+  const iv=INTERVALS[tf];
+  const url="https://api.twelvedata.com/time_series?symbol="+encodeURIComponent(sym)
+    +"&interval="+iv.td+"&outputsize="+iv.out+"&apikey="+encodeURIComponent(S.key);
+  const resp=await fetch(url);
+  const j=await resp.json();
+  if(j.status==="error"){
+    const msg=j.message||"unknown error";
+    if(/credit|limit|minute/i.test(msg))throw new Error("Twelve Data rate limit reached. Wait a minute and try again. ("+msg+")");
+    throw new Error("Twelve Data error: "+msg);
+  }
+  if(!j.values||!j.values.length)throw new Error("No data returned for "+sym+" "+tf+".");
+  const candles=j.values.map(v=>({
+    t:new Date(v.datetime.replace(" ","T")+(v.datetime.length<=10?"T00:00:00Z":"Z")).getTime(),
+    o:+v.open,h:+v.high,l:+v.low,c:+v.close
+  })).filter(c=>isFinite(c.t)&&isFinite(c.c)).sort((a,b)=>a.t-b.t);
+  writeCache(sym,tf,candles);
+  return completed(candles,tf);
+}
+
+let _lastFetch=0;
+async function pacedFetch(sym,tf){
+  const wait=Math.max(0,8000-(Date.now()-_lastFetch));
+  if(wait>0)await new Promise(r=>setTimeout(r,wait));
+  _lastFetch=Date.now();
+  return fetchLive(sym,tf);
+}
+async function getDataAsync(sym,tf,forceLive){
+  if(S.mode==="demo")return getData(sym,tf);
+  const cached=readCache(sym,tf,cacheMaxAge(tf));
+  if(cached&&!forceLive)return {candles:completed(cached.candles.slice(),tf),source:"Twelve Data (cached "+timeAgo(cached.savedAt)+")",demo:false,cached:true};
+  const candles=await pacedFetch(sym,tf);
+  return {candles:candles,source:"Twelve Data (live fetch, "+fmtUTC(Date.now())+")",demo:false};
+}
+
+function drawChart(canvas,res,plan){
+  const ctx=canvas.getContext("2d");
+  const dpr=window.devicePixelRatio||1;
+  const cssW=canvas.clientWidth||canvas.parentElement.clientWidth||340;
+  const cssH=240;
+  canvas.width=cssW*dpr;canvas.height=cssH*dpr;
+  canvas.style.height=cssH+"px";
+  ctx.scale(dpr,dpr);
+  const dark=document.documentElement.getAttribute("data-theme")==="dark";
+  const C={
+    bg:dark?"#1a232d":"#ffffff",grid:dark?"#2c3947":"#e3e8ee",
+    text:dark?"#8fa0b3":"#5d6d7e",up:dark?"#4ade80":"#1e8449",dn:dark?"#ff7b6e":"#c0392b",
+    e20:"#f5b041",e50:"#4da3ff",e200:dark?"#bb8fce":"#6c3483",
+    sr:dark?"#f5d76e":"#9c6d0a",zone:dark?"rgba(77,163,255,.18)":"rgba(21,101,192,.12)",
+    sl:dark?"#ff7b6e":"#c0392b",tp:dark?"#4ade80":"#1e8449"
+  };
+  ctx.fillStyle=C.bg;ctx.fillRect(0,0,cssW,cssH);
+  const candles=res.candles.slice(-80);
+  if(candles.length<2){ctx.fillStyle=C.text;ctx.font="13px sans-serif";ctx.fillText("Not enough data to draw",12,24);return;}
+  const closes=candles.map(c=>c.c);
+  const e20=emaSeries(closes,20),e50=emaSeries(closes,50),e200=emaSeries(closes,200);
+  let lo=Infinity,hi=-Infinity;
+  for(const c of candles){if(c.l<lo)lo=c.l;if(c.h>hi)hi=c.h;}
+  if(plan&&!plan.rejected){lo=Math.min(lo,plan.sl);hi=Math.max(hi,plan.tp2||plan.tp1);}
+  const pad=(hi-lo)*0.06||1;lo-=pad;hi+=pad;
+  const padR=58,padL=6,padT=8,padB=18;
+  const plotW=cssW-padL-padR,plotH=cssH-padT-padB;
+  const x=i=>padL+(i+0.5)*(plotW/candles.length);
+  const y=p=>padT+(1-(p-lo)/(hi-lo))*plotH;
+  const bw=Math.max(1.5,(plotW/candles.length)*0.62);
+
+  ctx.strokeStyle=C.grid;ctx.fillStyle=C.text;ctx.font="10px sans-serif";ctx.textAlign="left";
+  for(let i=0;i<=4;i++){
+    const p=lo+(hi-lo)*i/4,gy=y(p);
+    ctx.beginPath();ctx.moveTo(padL,gy);ctx.lineTo(padL+plotW,gy);ctx.stroke();
+    ctx.fillText(fp(res.sym,p),padL+plotW+4,gy+3);
+  }
+  for(let i=0;i<candles.length;i++){
+    const c=candles[i],up=c.c>=c.o;
+    ctx.strokeStyle=up?C.up:C.dn;ctx.fillStyle=up?C.up:C.dn;
+    ctx.beginPath();ctx.moveTo(x(i),y(c.h));ctx.lineTo(x(i),y(c.l));ctx.stroke();
+    const yO=y(c.o),yC=y(c.c);
+    ctx.fillRect(x(i)-bw/2,Math.min(yO,yC),bw,Math.max(1,Math.abs(yC-yO)));
+  }
+  function line(arr,color){
+    ctx.strokeStyle=color;ctx.lineWidth=1.2;ctx.beginPath();let started=false;
+    for(let i=0;i<arr.length;i++){
+      if(arr[i]==null)continue;
+      const px=x(i),py=y(arr[i]);
+      if(!started){ctx.moveTo(px,py);started=true;}else ctx.lineTo(px,py);
+    }
+    ctx.stroke();ctx.lineWidth=1;
+  }
+  line(e20,C.e20);line(e50,C.e50);line(e200,C.e200);
+  ctx.font="10px sans-serif";
+  ctx.fillStyle=C.e20;ctx.fillText("EMA20",padL+4,padT+10);
+  ctx.fillStyle=C.e50;ctx.fillText("EMA50",padL+48,padT+10);
+  ctx.fillStyle=C.e200;ctx.fillText("EMA200",padL+92,padT+10);
+
+  ctx.setLineDash([4,4]);
+  if(res.sr&&res.sr.support){ctx.strokeStyle=C.sr;ctx.beginPath();ctx.moveTo(padL,y(res.sr.support.price));ctx.lineTo(padL+plotW,y(res.sr.support.price));ctx.stroke();}
+  if(res.sr&&res.sr.resistance){ctx.strokeStyle=C.sr;ctx.beginPath();ctx.moveTo(padL,y(res.sr.resistance.price));ctx.lineTo(padL+plotW,y(res.sr.resistance.price));ctx.stroke();}
+  ctx.setLineDash([]);
+
+  if(plan&&!plan.rejected){
+    ctx.fillStyle=C.zone;
+    ctx.fillRect(padL,y(plan.entryZone.high),plotW,y(plan.entryZone.low)-y(plan.entryZone.high));
+    ctx.setLineDash([2,3]);
+    ctx.strokeStyle=C.sl;ctx.beginPath();ctx.moveTo(padL,y(plan.sl));ctx.lineTo(padL+plotW,y(plan.sl));ctx.stroke();
+    ctx.strokeStyle=C.tp;ctx.beginPath();ctx.moveTo(padL,y(plan.tp1));ctx.lineTo(padL+plotW,y(plan.tp1));ctx.stroke();
+    if(plan.tp2){ctx.beginPath();ctx.moveTo(padL,y(plan.tp2));ctx.lineTo(padL+plotW,y(plan.tp2));ctx.stroke();}
+    ctx.setLineDash([]);
+    ctx.fillStyle=C.sl;ctx.fillText("SL",padL+2,y(plan.sl)-3);
+    ctx.fillStyle=C.tp;ctx.fillText("TP1",padL+2,y(plan.tp1)-3);
+    ctx.fillStyle=C.text;ctx.fillText("entry zone",padL+2,y(plan.entryZone.high)+11);
+  }
+
+  ctx.fillStyle=C.text;ctx.textAlign="left";
+  const t0=candles[0].t,tM=candles[Math.floor(candles.length/2)].t,tL=candles[candles.length-1].t;
+  ctx.fillText(fmtIST(t0),padL,cssH-5);
+  ctx.textAlign="center";ctx.fillText(fmtIST(tM),padL+plotW/2,cssH-5);
+  ctx.textAlign="right";ctx.fillText(fmtIST(tL),padL+plotW,cssH-5);
+  ctx.textAlign="left";
+}
+
+function renderAlerts(){
+  const box=$("alerts-box");if(!box)return;
+  box.innerHTML="";
+  if(!S.alerts.length)return;
+  const card=el("div","card");
+  card.appendChild(el("h2",null,"🔔 Alerts (only while this page is open)"));
+  for(const a of S.alerts.slice(0,6)){
+    card.appendChild(el("div","small muted",timeAgo(a.t)+" — "+esc(a.msg)));
+  }
+  box.appendChild(card);
+}
+function legalBadge(sym){
+  const st=SYMBOLS[sym].status;
+  if(st==="actionable")return '<span class="pill legal">🟢 Tradeable in India (futures)</span>';
+  return '<span class="pill study">🟡 Study only — not available to Indian residents</span>';
+}
+function renderIndiaNotice(){
+  const box=$("india-notice");if(!box)return;
+  box.innerHTML="";
+  const w=el("div","warnbox");
+  w.innerHTML="🇮🇳 <b>India notice (always on):</b> A pair shown here does NOT mean you may legally trade it. "
+    +"As an Indian resident you may trade only exchange-traded currency derivatives on NSE/BSE through a SEBI-registered broker: "
+    +"USD/INR, EUR/INR, GBP/INR, JPY/INR and cross futures on EUR/USD, GBP/USD, USD/JPY. "
+    +"🟡 pairs are for study only. Spot prices shown here can differ from the futures contract you would actually trade. "
+    +"Check current RBI/SEBI rules — they change.";
+  box.appendChild(w);
+}
+function renderSessionBar(container){
+  container.innerHTML="";
+  const bar=el("div","session-bar");
+  const segs=SESSIONS_IST;
+  const pieces=[];
+  for(const s of segs){
+    if(s.start<s.end)pieces.push({name:s.name,a:s.start,b:s.end,color:s.color});
+    else{pieces.push({name:s.name,a:s.start,b:24,color:s.color});pieces.push({name:s.name,a:0,b:s.end,color:s.color});}
+  }
+  pieces.sort((x,y)=>x.a-y.a);
+  let cursor=0;
+  for(const p of pieces){
+    if(p.a>cursor){
+      const gap=el("div","sb-seg");gap.style.flex="0 0 "+((p.a-cursor)/24*100)+"%";gap.style.background="transparent";
+      bar.appendChild(gap);
+    }
+    const seg=el("div","sb-seg",p.name);
+    seg.style.flex="0 0 "+((p.b-Math.max(p.a,cursor))/24*100)+"%";
+    seg.style.background=p.color;
+    bar.appendChild(seg);
+    cursor=Math.max(cursor,p.b);
+  }
+  const h=nowISThours();
+  const marker=el("div","sb-marker");marker.style.left=(h/24*100)+"%";
+  bar.appendChild(marker);
+  const labels=el("div","sb-labels");
+  labels.innerHTML="<span>0:00</span><span>6:00</span><span>12:00</span><span>18:00</span><span>24:00 IST</span>";
+  container.appendChild(bar);
+  container.appendChild(labels);
+  const active=activeSessions();
+  container.appendChild(el("div","muted small","Now active: "+(active.length?active.join(", "):"none — dead hours")+" · "+goodHoursHint()));
+}
+
+let _lastHomeRes=null;
+async function renderHome(force){
+  const sym=S.selSym,tf=S.selTf;
+  const card=$("home-card");
+  card.innerHTML='<div class="muted" style="text-align:center">Loading '+esc(sym)+" "+esc(tf)+"…</div>";
+  renderHomeWarnings();
+
+  let data=null,err=null;
+  try{
+    data=S.mode==="demo"?getData(sym,tf):await getDataAsync(sym,tf,!!force);
+  }catch(e){err=e;}
+
+  let htf={h4:null,d1:null};
+  if(data&&data.candles){
+    const h4d=S.mode==="demo"?getData(sym,"4h"):(readCache(sym,"4h",cacheMaxAge("4h"))?{candles:completed(readCache(sym,"4h",cacheMaxAge("4h")).candles.slice(),"4h")}:null);
+    const d1d=S.mode==="demo"?getData(sym,"1d"):(readCache(sym,"1d",cacheMaxAge("1d"))?{candles:completed(readCache(sym,"1d",cacheMaxAge("1d")).candles.slice(),"1d")}:null);
+    if(force&&S.mode!=="demo"){
+      try{const a=await getDataAsync(sym,"4h",true);htf.h4=quickDir(a.candles);}catch(e){}
+      try{const b=await getDataAsync(sym,"1d",true);htf.d1=quickDir(b.candles);}catch(e){}
+    }else{
+      if(h4d)htf.h4=quickDir(h4d.candles);
+      if(d1d)htf.d1=quickDir(d1d.candles);
+    }
+  }
+  card.innerHTML="";
+  if(err||!data||!data.candles||!data.candles.length){
+    card.innerHTML='<div class="big-signal sig-DATA_UNAVAILABLE">DATA_UNAVAILABLE</div>'
+      +'<div class="muted" style="text-align:center">'+esc(err?err.message:"No data available.")
+      +(S.mode==="demo"?"":' <a href="#" id="home-addkey">Check your key in Settings</a>')+"</div>";
+    const lk=$("home-addkey");if(lk)lk.onclick=e=>{e.preventDefault();showScreen("scr-settings");};
+    return;
+  }
+  const res=analyzeMarket(sym,tf,data.candles,htf);
+  const dec=decideSignal(res);
+  _lastHomeRes={res:res,dec:dec,source:data.source,demo:data.demo};
+  const sigEl=el("div","big-signal sig-"+dec.signal,dec.signal.replace("_"," "));
+  card.appendChild(sigEl);
+  card.appendChild(el("div","score-ring","Setup score: <b>"+res.score+" / 100</b> (rule-based score — not a probability or win rate)"));
+  card.appendChild(el("div","muted",'<div style="text-align:center">'+esc(sym)+" · "+esc(tf)
+    +" · Last: <b>"+fp(sym,res.price)+"</b> · "+legalBadge(sym)+"</div>"));
+  card.appendChild(el("div","muted small",'<div style="text-align:center">'+esc(data.source)+" · last candle "+fmtUTC(res.lastCandleTime)+(res.stale?' · <span style="color:var(--bad)">STALE DATA</span>':"")+"</div>"));
+  if(dec.reasons.length)card.appendChild(el("div","mt8 small",dec.reasons.map(r=>"• "+esc(r)).join("<br>")));
+  if(dec.waitNote)card.appendChild(el("div","warnbox mt8","⏳ "+esc(dec.waitNote)));
+  if(SYMBOLS[sym].status!=="actionable"&&(dec.signal==="BUY"||dec.signal==="SELL")){
+    card.appendChild(el("div","warnbox mt8","🟡 This pair is <b>study only</b> for Indian residents — you cannot legally trade it via Indian brokers. Treat this as practice analysis."));
+  }
+
+  checkAlertRules(sym,tf,res,dec);
+
+  const key=sym+"|"+tf;
+  if(S.lastSignals[key]&&S.lastSignals[key]!==dec.signal){
+    fireAlert(sym+" "+tf+" signal changed: "+S.lastSignals[key]+" → "+dec.signal);
+  }
+  S.lastSignals[key]=dec.signal;save();
+}
+function quickDir(candles){
+  if(!candles||candles.length<55)return null;
+  const closes=closesOf(candles);
+  const e20=lastVal(emaSeries(closes,20)),e50=lastVal(emaSeries(closes,50));
+  if(e20==null||e50==null)return null;
+  return e20>e50?"up":"down";
+}
+function renderHomeWarnings(){
+  const box=$("home-warnings");if(!box)return;
+  box.innerHTML="";
+  for(const w of journalWarnings())box.appendChild(el("div","warnbox",esc(w)));
+  if(isWeekend())box.appendChild(el("div","warnbox","📅 Weekend — the forex market is closed. Spreads widen at Sunday reopen; avoid trading the first hour."));
+  else{
+    const d=new Date();
+    if(d.getUTCDay()===5&&d.getUTCHours()>=14)box.appendChild(el("div","warnbox","📅 Friday afternoon — consider avoiding new trades held over the weekend (gap risk)."));
+  }
+  if(!S.newsPause)box.appendChild(el("div","warnbox green","📰 Reminder: check today's high-impact news yourself (e.g. forexfactory.com/calendar). This app cannot verify the calendar. Turn on the news pause in Settings around big releases."));
+
+  const tilt=$("home-tilt");
+  if(tilt){
+    if(tiltLocked()){
+      tilt.style.display="block";
+      $("tilt-msg").textContent=consecLosses()+" consecutive losses logged. Signals are locked on Details until you complete the reflection.";
+    }else tilt.style.display="none";
+  }
+  renderSessionBar($("home-sessions"));
+  const hint=$("home-hours-hint");if(hint)hint.textContent="";
+}
+
+let _mkTf="1h";
+async function renderMarkets(){
+  const list=$("mk-list");list.innerHTML="";
+  const chips=$("mk-tf-chips");chips.innerHTML="";
+  for(const tf of TF_LIST){
+    const c=el("div","chip"+(tf===_mkTf?" on":""),tf);
+    c.onclick=()=>{_mkTf=tf;renderMarkets();};
+    chips.appendChild(c);
+  }
+  const tf=_mkTf;
+  for(const sym of SYM_LIST){
+    const item=el("div","list-item");
+    const data=S.mode==="demo"?getData(sym,tf):(readCache(sym,tf,cacheMaxAge(tf))?{candles:completed(readCache(sym,tf,cacheMaxAge(tf)).candles.slice(),tf),source:"cached"}:null);
+    let inner='<span class="sym">'+esc(sym)+"</span>";
+    if(data&&data.candles&&data.candles.length>=60){
+      const res=analyzeMarket(sym,tf,data.candles,null);
+      const dec=decideSignal(res);
+      const dirPill=res.simpleDir==="▲"?'<span class="pill up">▲ up</span>':(res.simpleDir==="▼"?'<span class="pill dn">▼ down</span>':'<span class="pill flat">· mixed</span>');
+      inner+='<div style="flex:1"><div>'+dirPill+' <span class="pill warn">'+esc(res.state)+"</span></div>"
+        +'<div class="muted small">'+esc(dec.signal.replace("_"," "))+" · score "+res.score+" · "+fp(sym,res.price)+"</div></div>";
+    }else{
+      inner+='<div style="flex:1"><span class="pill flat">no data yet</span><div class="muted small">'+(S.mode==="demo"?"":"Tap Scan to fetch")+"</div></div>";
+    }
+    inner+=legalBadge(sym);
+    item.innerHTML=inner;
+    item.onclick=()=>{S.selSym=sym;S.selTf=tf;save();syncDetailSelectors();showScreen("scr-details");};
+    list.appendChild(item);
+  }
+}
+let _scanning=false;
+async function scanAll(){
+  if(_scanning){toast("Scan already running…");return;}
+  _scanning=true;
+  const prog=$("scan-progress");
+  const tf=_mkTf;
+  for(let i=0;i<SYM_LIST.length;i++){
+    const sym=SYM_LIST[i];
+    prog.textContent="Fetching "+sym+" "+tf+" ("+(i+1)+"/"+SYM_LIST.length+")…";
+    try{await getDataAsync(sym,tf,S.mode!=="demo");}
+    catch(e){prog.textContent="⚠️ "+sym+": "+e.message;await new Promise(r=>setTimeout(r,1500));}
+  }
+  prog.textContent="Scan complete.";
+  _scanning=false;
+  renderMarkets();
+}
+
+let _chkState={};
+async function renderDetails(force){
+  const sym=S.selSym,tf=S.selTf;
+  $("d-title").textContent=sym+" · "+tf;
+  $("d-legal-badge").innerHTML=legalBadge(sym)+" <span class='muted small'>"+esc(SYMBOLS[sym].note)+"</span>";
+  const sigCard=$("d-signal-card"),scoreCard=$("d-score-card"),planCard=$("d-plan-card"),
+        whyCard=$("d-why-card"),scenCard=$("d-scen-card"),chkCard=$("d-checklist-card"),
+        tiltGate=$("d-tilt-gate"),srcEl=$("d-source");
+  [sigCard,scoreCard,planCard,whyCard,scenCard].forEach(c=>c.innerHTML="");
+  chkCard.style.display="none";tiltGate.style.display="none";
+
+  let data=null,err=null;
+  try{data=S.mode==="demo"?getData(sym,tf):await getDataAsync(sym,tf,!!force);}
+  catch(e){err=e;}
+  if(err||!data||!data.candles||!data.candles.length){
+    sigCard.innerHTML='<div class="big-signal sig-DATA_UNAVAILABLE">DATA_UNAVAILABLE</div><div class="muted" style="text-align:center">'+esc(err?err.message:"No data.")+"</div>";
+    drawChart($("chart"),{candles:[],sym:sym,sr:{}},null);
+    srcEl.textContent="";
+    return;
+  }
+
+  let htf={h4:null,d1:null};
+  try{
+    if(S.mode==="demo"){htf.h4=quickDir(getData(sym,"4h").candles);htf.d1=quickDir(getData(sym,"1d").candles);}
+    else{
+      const c4=readCache(sym,"4h",cacheMaxAge("4h"));const c1=readCache(sym,"1d",cacheMaxAge("1d"));
+      if(c4)htf.h4=quickDir(completed(c4.candles.slice(),"4h"));
+      else{const a=await getDataAsync(sym,"4h",false);if(a)htf.h4=quickDir(a.candles);}
+      if(c1)htf.d1=quickDir(completed(c1.candles.slice(),"1d"));
+      else{const b=await getDataAsync(sym,"1d",false);if(b)htf.d1=quickDir(b.candles);}
+    }
+  }catch(e){}
+  const res=analyzeMarket(sym,tf,data.candles,htf);
+  const dec=decideSignal(res);
+  const plan=buildPlan(res,dec);
+  srcEl.innerHTML="Source: "+esc(data.source)+" · last completed candle: "+fmtUTC(res.lastCandleTime)+" ("+timeAgo(res.lastCandleTime)+")"+(res.stale?' · <b style="color:var(--bad)">STALE — verify before any decision</b>':"");
+  drawChart($("chart"),res,plan&&!plan.rejected?plan:null);
+
+  sigCard.innerHTML='<div class="big-signal sig-'+dec.signal+'">'+dec.signal.replace("_"," ")+"</div>"
+    +'<div class="muted" style="text-align:center">Last price: <b>'+fp(sym,res.price)+"</b> · State: <b>"+esc(res.state)+"</b></div>"
+    +'<div class="muted small" style="text-align:center">'+esc(res.stateNote)+"</div>";
+  if(dec.reasons.length)sigCard.appendChild(el("div","small mt8",dec.reasons.map(r=>"• "+esc(r)).join("<br>")));
+  if(dec.waitNote)sigCard.appendChild(el("div","warnbox mt8","⏳ "+esc(dec.waitNote)));
+
+  let sh="<h2>How this score was calculated</h2>";
+  sh+='<div class="muted small">Rule-based score from trend, structure, momentum, levels, timeframe agreement and data quality. Not a probability, confidence or win rate. Related indicators are grouped, not counted separately.</div>';
+  if(res.scoreParts.length===0)sh+='<div class="muted mt8">No directional evidence — no points awarded.</div>';
+  for(const p of res.scoreParts){
+    sh+='<div class="bar-row"><span class="lbl">'+esc(p.label)+'</span><span class="bar-track"><span class="bar-fill" style="width:'+Math.round(p.pts/p.max*100)+'%"></span></span><span class="val">'+p.pts+"/"+p.max+"</span></div>"
+      +'<div class="muted small" style="margin:-2px 0 6px">'+esc(p.note)+"</div>";
+  }
+  sh+='<div class="kv"><span>Total</span><b>'+res.score+" / 100</b></div>"
+    +'<div class="muted small mt8">BUY/SELL requires ≥ 80, no conflicts, price near the entry zone, and RR ≥ 1.5 after spread.</div>';
+  scoreCard.innerHTML=sh;
+
+  if((dec.signal==="BUY"||dec.signal==="SELL")&&plan&&!plan.rejected){
+    if(tiltLocked()){
+      tiltGate.style.display="block";
+    }else{
+      chkCard.style.display="block";
+      const autoEl=$("chk-htf-auto");
+      if(autoEl){
+        const h4ok=htf.h4&&((htf.h4==="up")===(dec.dir===1));
+        autoEl.textContent=htf.h4?(h4ok?"✅ 4h agrees":"⚠️ 4h disagrees"):"(4h not loaded)";
+      }
+      updateChecklist(plan,res,dec,planCard);
+    }
+  }else if(plan&&plan.rejected){
+    planCard.innerHTML='<h2>Trade plan</h2><div class="warnbox">🚫 '+esc(plan.rejectReason)+"</div>";
+  }
+
+  const wb=buildWhy(res,dec);
+  whyCard.innerHTML="<h2>Why this signal</h2>"
+    +(wb.why.length?wb.why.map(w=>'<div class="small">• '+esc(w)+"</div>").join(""):'<div class="muted small">No supporting evidence.</div>')
+    +'<h3>What could go wrong</h3>'
+    +wb.risks.map(w=>'<div class="small" style="color:var(--warn)">• '+esc(w)+"</div>").join("");
+
+  const sc=buildScenarios(res);
+  scenCard.innerHTML="<h2>Three scenarios — if / then (not predictions)</h2>"
+    +'<details open><summary>📈 Up</summary>'+sc.up.map(s=>'<div class="small">• '+esc(s)+"</div>").join("")+"</details>"
+    +'<details><summary>➡️ Sideways</summary>'+sc.side.map(s=>'<div class="small">• '+esc(s)+"</div>").join("")+"</details>"
+    +'<details><summary>📉 Down</summary>'+sc.down.map(s=>'<div class="small">• '+esc(s)+"</div>").join("")+"</details>";
+
+  if(plan&&!plan.rejected){
+    $("c-entry").value=fp(sym,plan.entry);
+    $("c-sl").value=fp(sym,plan.sl);
+  }
+}
+function updateChecklist(plan,res,dec,planCard){
+  const boxes=document.querySelectorAll(".chk-item");
+  const all=[...boxes].every(b=>b.checked);
+  $("chk-status").innerHTML=all?'<span class="chk-done">✅ Checklist complete — trade plan unlocked below.</span>'
+    :"Complete all 4 items to unlock the trade plan.";
+  if(!all){planCard.innerHTML='<h2>Trade plan</h2><div class="muted">🔒 Locked until the checklist above is complete.</div>';return;}
+  renderPlanCard(planCard,plan,res,dec);
+}
+function renderPlanCard(card,plan,res,dec){
+  const sym=res.sym;
+  const minsLeft=Math.max(0,Math.round((plan.validUntil-Date.now())/60000));
+  const vh=Math.floor(minsLeft/60),vm=minsLeft%60;
+  card.innerHTML="<h2>Trade plan ("+(dec.dir===1?"BUY":"SELL")+")</h2>"
+    +'<div class="muted small">A plan is a set of if/then rules, not a prediction. If any cancellation trigger fires, the idea is dead — do not improvise.</div>'
+    +'<div class="kv"><span>Entry zone</span><b>'+fp(sym,plan.entryZone.low)+" – "+fp(sym,plan.entryZone.high)+"</b></div>"
+    +'<div class="kv"><span>Stop loss</span><b>'+fp(sym,plan.sl)+"</b></div>"
+    +'<div class="muted small">'+esc(plan.slNote)+"</div>"
+    +'<div class="kv"><span>TP1</span><b>'+fp(sym,plan.tp1)+"</b></div>"
+    +'<div class="muted small">'+esc(plan.tpNote1)+"</div>"
+    +'<div class="kv"><span>TP2 (stretch)</span><b>'+fp(sym,plan.tp2)+"</b></div>"
+    +'<div class="kv"><span>Risk / reward (after spread)</span><b>'+fn(plan.rr,2)+" : 1</b></div>"
+    +'<div class="muted small">'+esc(plan.rrNote)+"</div>"
+    +'<div class="kv"><span>Valid for</span><b>'+(minsLeft>0?vh+"h "+vm+"m remaining (expires "+fmtIST(plan.validUntil)+")":"EXPIRED — re-analyse")+"</b></div>"
+    +"<h3>What cancels this plan</h3>"
+    +plan.cancel.map(c=>'<div class="small">• '+esc(c)+"</div>").join("")
+    +'<button class="btn secondary mt8" id="btn-log-plan">📝 Log this plan to journal</button>';
+  const lp=$("btn-log-plan");
+  if(lp)lp.onclick=()=>{
+    $("j-sym").value=sym;$("j-dir").value=dec.dir===1?"BUY":"SELL";
+    $("j-entry").value=fp(sym,plan.entry);$("j-sl").value=fp(sym,plan.sl);
+    $("j-tp").value=fp(sym,plan.tp1);
+    $("j-style").value=(res.tf==="5m"||res.tf==="15m")?"Scalp (5m/15m)":((res.tf==="30m"||res.tf==="1h")?"Intraday (30m/1h)":"Swing (4h/1d)");
+    $("j-reason").value="Signal "+dec.signal+" · score "+res.score+"/100 · state "+res.state;
+    showScreen("scr-journal");
+    toast("Plan copied to the journal form — review and tap Save.");
+  };
+}
+
+async function loadMatrix(){
+  const sym=S.selSym,box=$("d-matrix");
+  box.innerHTML='<div class="muted">Loading…</div>';
+  let html='<table class="mtx"><tr><th>TF</th>'+TF_LIST.map(t=>"<th>"+t+"</th>").join("")+"</tr>";
+  html+="<tr><td>Dir</td>";
+  for(const tf of TF_LIST){
+    let cell="—";
+    try{
+      const d=S.mode==="demo"?getData(sym,tf):await getDataAsync(sym,tf,false);
+      if(d&&d.candles&&d.candles.length>=55){
+        const q=quickDir(d.candles);
+        cell=q==="up"?'<span style="color:var(--good)">▲</span>':(q==="down"?'<span style="color:var(--bad)">▼</span>':"·");
+      }
+    }catch(e){cell="✕";}
+    html+="<td>"+cell+"</td>";
+  }
+  html+="</tr></table>";
+  html+='<div class="muted small mt8">▲ = EMA20 above EMA50 · ▼ = below. A fast trend check, not a full signal.</div>';
+  box.innerHTML=html;
+}
+
+/* ==== END OF PART 5 ==== */
